@@ -59,6 +59,16 @@ export function openStore(filename) {
     CREATE TABLE IF NOT EXISTS flow_ai_settings(company_id TEXT PRIMARY KEY REFERENCES companies(id),secret TEXT NOT NULL,enabled INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS flow_steps(id INTEGER PRIMARY KEY,run_id TEXT NOT NULL REFERENCES flow_runs(id) ON DELETE CASCADE,label TEXT NOT NULL,detail TEXT NOT NULL,message_id TEXT,created INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS flow_steps_run ON flow_steps(run_id,id);
+    CREATE TABLE IF NOT EXISTS order_files(
+      order_id TEXT NOT NULL REFERENCES flow_orders(id),asset_id TEXT NOT NULL REFERENCES media_assets(id),
+      position INTEGER NOT NULL,attempts INTEGER NOT NULL DEFAULT 0,client_id TEXT,PRIMARY KEY(order_id,asset_id)
+    );
+    CREATE TABLE IF NOT EXISTS flow_files(id TEXT PRIMARY KEY, company_id TEXT NOT NULL, created INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS flow_versions(flow_id TEXT NOT NULL REFERENCES flows(id),revision INTEGER NOT NULL,graph TEXT NOT NULL,numbers TEXT NOT NULL,created INTEGER NOT NULL, PRIMARY KEY(flow_id,revision));
+    CREATE TABLE IF NOT EXISTS flow_assignments(company_id TEXT NOT NULL,experiment TEXT NOT NULL,customer TEXT NOT NULL,flow_id TEXT NOT NULL,created INTEGER NOT NULL,PRIMARY KEY(company_id,experiment,customer));
+    CREATE TABLE IF NOT EXISTS flow_optouts(company_id TEXT NOT NULL,phone TEXT NOT NULL,created INTEGER NOT NULL, PRIMARY KEY(company_id,phone));
+    CREATE TABLE IF NOT EXISTS line_settings(company_id TEXT NOT NULL,phone_id TEXT NOT NULL,alias TEXT NOT NULL DEFAULT '',mode TEXT NOT NULL DEFAULT 'default',quality TEXT NOT NULL DEFAULT '',checked INTEGER,PRIMARY KEY(company_id,phone_id));
+    CREATE INDEX IF NOT EXISTS flow_runs_contact ON flow_runs(company_id,contact_id,created);
     CREATE INDEX IF NOT EXISTS flow_runs_queue ON flow_runs(state,created);
   `);
   const run = (sql, ...args) => db.prepare(sql).run(...args);
@@ -73,6 +83,8 @@ export function openStore(filename) {
     if(!runColumns.has('visits'))db.exec('ALTER TABLE flow_runs ADD COLUMN visits INTEGER NOT NULL DEFAULT 0');
     if(!runColumns.has('menus'))db.exec("ALTER TABLE flow_runs ADD COLUMN menus TEXT NOT NULL DEFAULT '[]'");
     const orderColumns=new Set(all('PRAGMA table_info(flow_orders)').map(c=>c.name));
+    if(!orderColumns.has('origin_run'))db.exec('ALTER TABLE flow_orders ADD COLUMN origin_run TEXT');
+    db.exec('CREATE INDEX IF NOT EXISTS flow_order_origin ON flow_orders(origin_run)');
     if(!orderColumns.has('offer_text'))db.exec("ALTER TABLE flow_orders ADD COLUMN offer_text TEXT NOT NULL DEFAULT ''");
     if(!all('PRAGMA table_info(contacts)').some(c=>c.name==='automation_paused'))db.exec('ALTER TABLE contacts ADD COLUMN automation_paused INTEGER NOT NULL DEFAULT 0');
     for(const company of all('SELECT id FROM companies'))ensureWorkspace(company.id);
@@ -109,6 +121,9 @@ export function openStore(filename) {
       }
       if(!all('PRAGMA table_info(media_assets)').some(c=>c.name==='phone_id'))db.exec("ALTER TABLE media_assets ADD COLUMN phone_id TEXT NOT NULL DEFAULT ''");
       if(!all('PRAGMA table_info(status_events)').some(c=>c.name==='phone_id'))db.exec("ALTER TABLE status_events ADD COLUMN phone_id TEXT NOT NULL DEFAULT ''");
+      db.exec(`CREATE INDEX IF NOT EXISTS inbox_by_line ON contacts(company_id,phone_id,updated);
+        INSERT OR IGNORE INTO flow_versions SELECT id,published_revision,published,published_numbers,updated FROM flows WHERE published IS NOT NULL AND published_revision IS NOT NULL;
+        INSERT OR IGNORE INTO flow_versions SELECT id,revision,draft,draft_numbers,updated FROM flows;`);
       if(legacyConnections||legacyContacts)requireThat(!get('PRAGMA foreign_key_check'),'La migración de números encontró referencias inválidas.',500);
     });
   } finally {db.exec('PRAGMA foreign_keys=ON');}

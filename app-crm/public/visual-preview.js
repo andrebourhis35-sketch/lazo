@@ -4,7 +4,7 @@ import {readWorkspaceTheme,saveWorkspaceTheme,themeKey} from './workspace-theme.
 {
   const style = document.createElement('link');
   style.rel = 'stylesheet';
-  style.href = '/app/visual-preview.css?v=20261123-tema-flujos';
+  style.href = '/app/visual-preview.css?v=20261212-lineas';
   document.head.append(style);
   document.body.classList.add('visual-preview', 'motion-on');
   document.body.classList.remove('quiet-preview');

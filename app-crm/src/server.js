@@ -166,6 +166,33 @@ export function createServer(config,{store=openStore(config.database),fetchImpl=
         if(method==='GET')return response(res,200,ai.settings(s.company_id));
         if(method==='POST')return response(res,200,await authorizedJson(req,s,data=>ai.save(s.company_id,data,s.user_id)));
       }
+      if(route==='/flow-preview'&&method==='POST'){
+        admin(s);return response(res,200,await authorizedJson(req,s,data=>flows.preview(s.company_id,data)));
+      }
+      if(route==='/flow-metrics'&&method==='GET'){admin(s);return response(res,200,{metrics:flows.metrics(s.company_id)});}
+      if(route==='/flow-files'){
+        admin(s);
+        if(method==='GET')return response(res,200,{files:store.all(`SELECT a.id,a.filename,a.mime,a.size FROM flow_files f
+          JOIN media_assets a ON a.id=f.id AND a.company_id=f.company_id WHERE f.company_id=? AND a.state='ready' ORDER BY f.created DESC`,s.company_id)});
+        if(method==='POST'){
+          store.limit('flow-files:'+s.company_id,60,60000);
+          requireThat(fileUploads<2,'Hay otros archivos en proceso.',429);
+          requireThat((req.headers['content-type']||'').startsWith('multipart/form-data;'),'Selecciona un archivo.',415);
+          fileUploads++;
+          try{
+            const bytes=await raw(req,10*1024*1024+65536);
+            let form;try{form=await new Request('http://localhost/upload',{method:'POST',headers:{'Content-Type':req.headers['content-type']},body:bytes}).formData();}catch{throw new HttpError(400,'Archivo no válido.');}
+            const file=form.get('file');
+            requireThat(file&&typeof file.arrayBuffer==='function'&&form.getAll('file').length===1,'Selecciona un archivo.');
+            const content=Buffer.from(await file.arrayBuffer());assertSession(s);
+            const id=store.tx(()=>{
+              const fileId=wa.media.saveUpload(s.company_id,{bytes:content,mime:file.type,filename:file.name},true);
+              store.run('INSERT INTO flow_files VALUES(?,?,?)',fileId,s.company_id,Date.now());return fileId;
+            });
+            return response(res,201,{file:wa.media.describe(s.company_id,id)});
+          }finally{fileUploads--;}
+        }
+      }
       if(route==='/flows') {
         admin(s);
         if(method==='GET')return response(res,200,{flows:flows.list(s.company_id)});
@@ -186,9 +213,10 @@ export function createServer(config,{store=openStore(config.database),fetchImpl=
         assertSession(s);
         return response(res,200,connection);
       }
-      const flowMatch=route.match(/^\/flows\/([a-f\d-]+)(?:\/(activate|pause|runs))?$/);
+      const flowMatch=route.match(/^\/flows\/([a-f\d-]+)(?:\/(activate|pause|runs|versions))?$/);
       if(flowMatch) {
         admin(s);const [,id,action]=flowMatch;
+        if(method==='GET'&&action==='versions')return response(res,200,flows.versions(s.company_id,id,new URL(req.url,config.origin).searchParams.get('revision')));
         if(method==='GET'&&action==='runs')return response(res,200,{runs:flows.runs(s.company_id,id)});
         if(method==='PUT'&&!action)return response(res,200,await authorizedJson(req,s,data=>flows.save(s.company_id,id,data,s.user_id),2*1024*1024));
         if(method==='POST'&&action==='activate')return response(res,200,await authorizedJson(req,s,data=>flows.publish(s.company_id,id,data,s.user_id)));
@@ -260,7 +288,19 @@ export function createServer(config,{store=openStore(config.database),fetchImpl=
           ORDER BY c.updated DESC,c.id LIMIT 100`,s.user_id,company,company,phoneId,phoneId);
         return response(res,200,{sources,conversations});
       }
-      if(method==='GET'&&route==='/contacts')return response(res,200,{contacts:store.all(`SELECT c.*,(SELECT body FROM messages m WHERE m.company_id=c.company_id AND m.contact_id=c.id ORDER BY m.created DESC LIMIT 1) AS last_message FROM contacts c WHERE company_id=? ORDER BY updated DESC LIMIT 1000`,s.company_id)});
+      if(method==='GET'&&route==='/contacts'){
+        const query=new URL(req.url,config.origin).searchParams;
+        const line=query.get('phoneId'),before=query.get('before');
+        const params=[s.company_id];
+        let where='c.company_id=?';
+        if(line){where+=' AND c.phone_id=?';params.push(line);}
+        if(before){
+          const cursor=store.contact(s.company_id,before);
+          where+=' AND (c.updated,c.id)<(?,?)';params.push(cursor.updated,cursor.id);
+        }
+        const contacts=store.all(`SELECT c.*,(SELECT body FROM messages m WHERE m.company_id=c.company_id AND m.contact_id=c.id ORDER BY m.created DESC,m.id DESC LIMIT 1) AS last_message FROM contacts c WHERE ${where} ORDER BY c.updated DESC,c.id DESC LIMIT 1001`,...params);
+        return response(res,200,{contacts:contacts.slice(0,1000),hasMore:contacts.length>1000});
+      }
       if(method==='POST'&&route==='/contacts')return response(res,201,await authorizedJson(req,s,data=>store.addContact(s.company_id,data,s.user_id)));
       const fileMatch=route.match(/^\/messages\/([a-f\d-]+)\/attachment$/);
       if(method==='GET'&&fileMatch) {
@@ -306,6 +346,7 @@ export function createServer(config,{store=openStore(config.database),fetchImpl=
               assertSession(s);
               return {receipt};
             })();
+            if(data.action==='retry-file')return flows.sales.retryFile(s.company_id,id,orderId,data.assetId,data.attempts,s.user_id);
             if(data.action==='deliver')return flows.sales.deliverManual(s.company_id,id,orderId,s.user_id);
             if(data.action==='resend')return flows.sales.resend(s.company_id,id,orderId,requestId,s.user_id);
             return flows.sales.confirm(s.company_id,id,orderId,data,s.user_id);
@@ -313,16 +354,24 @@ export function createServer(config,{store=openStore(config.database),fetchImpl=
           void flows.flush().catch(()=>{});
           return response(res,200,result);
         }
-        if(action==='automation'&&method==='GET')return response(res,200,{paused:Boolean(store.contact(s.company_id,id).automation_paused),runs:flows.contactHistory(s.company_id,id)});
+        if(action==='automation'&&method==='GET')return response(res,200,{paused:Boolean(contact.automation_paused),optedOut:!!store.get('SELECT 1 FROM flow_optouts WHERE company_id=? AND phone=?',s.company_id,contact.phone),runs:flows.contactHistory(s.company_id,id)});
         if(action==='automation'&&method==='POST')return response(res,200,await authorizedJson(req,s,data=>{
           requireThat(typeof data.paused==='boolean','Estado no válido.');
           return flows.setAutomation(s.company_id,id,data.paused,s.user_id);
         }));
         if(method==='POST'&&action==='read') {store.run('UPDATE contacts SET unread=0 WHERE company_id=? AND id=?',s.company_id,id);return response(res,200,{ok:true});}
         if(method==='GET'&&action==='messages') {
-          const messages=store.all('SELECT * FROM messages WHERE company_id=? AND contact_id=? ORDER BY created DESC,id DESC LIMIT 100',s.company_id,id).reverse();
+          const before=new URL(req.url,config.origin).searchParams.get('before');
+          const params=[s.company_id,id];
+          if(before){
+            const cursor=store.get('SELECT id,created FROM messages WHERE company_id=? AND contact_id=? AND id=?',...params,before);
+            requireThat(cursor,'Mensaje no encontrado.',404);
+            params.push(cursor.created,cursor.id);
+          }
+          const page=store.all(`SELECT * FROM messages WHERE company_id=? AND contact_id=? ${before?'AND (created,id)<(?,?)':''} ORDER BY created DESC,id DESC LIMIT 101`,...params);
+          const messages=page.slice(0,100).reverse();
           return response(res,200,{messages:messages.map(m=>({...m,attachment:wa.media.describe(s.company_id,m.attachment_id),
-            ...(m.type==='audio'&&m.attachment_id?{transcript:ai.transcript(s.company_id,m.id)}:{})})),limit:100});
+            ...(m.type==='audio'&&m.attachment_id?{transcript:ai.transcript(s.company_id,m.id)}:{})})),limit:100,hasMore:page.length>100});
         }
         if(method==='POST'&&action==='attachments') {
           store.limit('send:'+s.company_id,30,60000);
@@ -363,7 +412,15 @@ export function createServer(config,{store=openStore(config.database),fetchImpl=
         return response(res,200,{numbers:wa.numbers(s.company_id)});
       }
       const phoneId=new URL(req.url,config.origin).searchParams.get('phoneId')||undefined;
-      if(route==='/whatsapp'&&method==='GET') {admin(s);return response(res,200,{...(phoneId==='new'?{configured:false}:wa.safe(s.company_id,phoneId)),numbers:wa.numbers(s.company_id)});}
+      if(route==='/whatsapp/line'&&method==='PUT'){
+        requireThat(s.role==='owner','Solo el propietario puede cambiar el modo de una línea.',403);
+        return response(res,200,await authorizedJson(req,s,data=>wa.setLine(s.company_id,data,s.user_id)));
+      }
+      if(route==='/whatsapp/quality'&&method==='POST'){
+        admin(s);store.limit('line-quality:'+s.company_id,30,60000);
+        return response(res,200,await wa.checkQuality(s.company_id,phoneId,()=>assertSession(s)));
+      }
+      if(route==='/whatsapp'&&method==='GET') {admin(s);return response(res,200,{...(phoneId==='new'?{configured:false}:wa.safe(s.company_id,phoneId)),isOwner:s.role==='owner',numbers:wa.numbers(s.company_id)});}
       if(route==='/whatsapp'&&method==='PUT') {admin(s);store.limit('connect:'+s.company_id,10,60000);return response(res,200,await authorizedJson(req,s,data=>wa.connect(s.company_id,data,s.user_id,()=>assertSession(s))));}
       if(route==='/whatsapp/subscribe'&&method==='POST') {admin(s);return response(res,200,await wa.subscribe(s.company_id,s.user_id,phoneId));}
       if(route==='/templates'&&method==='GET')return response(res,200,{templates:await wa.templates(s.company_id,phoneId)});

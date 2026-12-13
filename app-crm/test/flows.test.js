@@ -78,6 +78,8 @@ async function fixture(database=':memory:'){
   const sent=[],sendPaths=[],aiInputs=[],aiOutcomes=[];
   const config={database,origin:'http://127.0.0.1:3031',masterKey:randomBytes(32).toString('base64'),secureCookies:false};
   const server=createServer(config,{fetchImpl:async(url,request)=>{
+    if(url.endsWith('/media'))return mode==='bad-upload'?new Response(null,{status:503}):Response.json({id:'20002'});
+    if(url.endsWith('/10001?fields=id,quality_rating'))return Response.json({id:'10001',quality_rating:'GREEN'});
     if(url.endsWith('/10001?fields=id,display_phone_number'))return Response.json({id:'10001',display_phone_number:'+1 555 0100'});
     if(url==='https://api.openai.com/v1/responses') {
       aiInputs.push(JSON.parse(request.body));
@@ -95,7 +97,7 @@ async function fixture(database=':memory:'){
   const session=store.session(user,company),graph=welcome(user);let seq=0;
   function receive(body='Hola',age=0,fields={},phoneId='10001'){const event={object:'whatsapp_business_account',entry:[{id:'20001',changes:[{field:'messages',value:{metadata:{phone_number_id:phoneId},contacts:[{wa_id:'51900000001',profile:{name:'Lucía'}}],messages:[{id:'wamid.in.'+(++seq),from:'51900000001',timestamp:String(Math.floor((Date.now()-age)/1000)),type:'text',text:{body},...fields}]}}]}]};const raw=Buffer.from(JSON.stringify(event));const signature='sha256='+createHmac('sha256','synthetic-secret').update(raw).digest('hex');wa.receive(raw,signature);return {raw,signature};}
   server.listen(0,'127.0.0.1');await once(server,'listening');
-  async function api(path,method='GET',data,extra={}){const res=await fetch(`http://127.0.0.1:${server.address().port}/api/crm${path}`,{method,headers:{Origin:config.origin,'Content-Type':'application/json','X-Lazo-Client':'1',Cookie:'lazo_dev_session='+session.secret,'X-CSRF-Token':session.csrf,'X-Lazo-Company':company,'X-Lazo-User':user,...extra},body:data?JSON.stringify(data):undefined});return {status:res.status,body:await res.json()};}
+  async function api(path,method='GET',data,extra={}){const res=await fetch(`http://127.0.0.1:${server.address().port}/api/crm${path}`,{method,headers:{Origin:config.origin,...(data instanceof FormData?{}:{'Content-Type':'application/json'}),'X-Lazo-Client':'1',Cookie:'lazo_dev_session='+session.secret,'X-CSRF-Token':session.csrf,'X-Lazo-Company':company,'X-Lazo-User':user,...extra},body:data instanceof FormData?data:data?JSON.stringify(data):undefined});return {status:res.status,body:await res.json()};}
   return {config,store,wa,flows,company,user,other,graph,receive,api,sent,sendPaths,aiInputs,aiOutcomes,get calls(){return calls;},setMode:v=>mode=v,hold:p=>hold=p,async close(){await flows.stop();await wa.media.stop();await server.lazo.mail.stop();await new Promise(r=>server.close(r));store.close();}};
 }
 
@@ -150,7 +152,10 @@ test('tag capacity is checked before sending the welcome',async()=>{
   const f=await fixture();try{const flow=f.flows.save(f.company,null,{graph:f.graph},f.user);f.flows.publish(f.company,flow.id,{revision:1},f.user);f.receive();const contact=f.store.get('SELECT id FROM contacts');f.store.updateContact(f.company,contact.id,{tags:['A','Á','B','C','D','E','F','G']},f.user);await f.flows.flush();assert.equal(f.calls,0);assert.equal(f.flows.runs(f.company,flow.id)[0].state,'failed');}finally{await f.close();}
 });
 test('a cancelled row already in a worker batch cannot be reclaimed after reactivation',async()=>{
-  const f=await fixture();try{const flow=f.flows.save(f.company,null,{graph:f.graph},f.user);f.flows.publish(f.company,flow.id,{revision:1},f.user);f.receive();f.store.run('UPDATE flow_runs SET created=?',Date.now()-61000);f.receive();assert.equal(f.store.get('SELECT count(*) n FROM flow_runs').n,2);let release;f.hold(new Promise(r=>release=r));const pending=f.flows.flush();f.flows.pause(f.company,flow.id,f.user);f.flows.publish(f.company,flow.id,{revision:1},f.user);release();await pending;assert.equal(f.calls,1);assert.ok(f.flows.runs(f.company,flow.id).every(r=>r.state==='cancelled'));}finally{await f.close();}
+  const f=await fixture();try{const flow=f.flows.save(f.company,null,{graph:f.graph},f.user);f.flows.publish(f.company,flow.id,{revision:1},f.user);f.wa.setLine(f.company,{phoneId:'10001',alias:'Test',mode:'live',previous:'default',confirmLive:true},f.user);
+    // Claim two independent customers. A second greeting must not compete with a pending run.
+    f.receive();f.store.run('UPDATE flow_runs SET created=?',Date.now()-61000);f.receive();assert.equal(f.store.get('SELECT count(*) n FROM flow_runs').n,1);
+    f.receive('Hola',0,{from:'51900000002'});assert.equal(f.store.get('SELECT count(*) n FROM flow_runs').n,2);let release;f.hold(new Promise(r=>release=r));const pending=f.flows.flush();f.flows.pause(f.company,flow.id,f.user);f.flows.publish(f.company,flow.id,{revision:1},f.user);release();await pending;assert.equal(f.calls,1);assert.ok(f.flows.runs(f.company,flow.id).every(r=>r.state==='cancelled'));}finally{await f.close();}
 });
 test('draft, active version and pending input survive reopening the database',async()=>{
   const dir=mkdtempSync(join(tmpdir(),'lazo-flows-'));let second;
@@ -478,5 +483,172 @@ test('a flow publishes to selected numbers only and draft changes preserve live 
     f.receive('Hola',0,{},'10003');
     await f.flows.flush();
     assert.ok(f.sendPaths.includes('/v25.0/10003/messages'));
+  }finally{await f.close();}
+});
+
+
+function publishCopy(f,name,trigger,rules={},phoneIds=['10001']){
+  const graph=structuredClone(f.graph);graph.name=name;
+  Object.assign(graph.nodes[0].data,{value:trigger,rules});graph.nodes[1].data.value=name;
+  const {id}=f.flows.save(f.company,null,{graph,phoneIds},f.user);
+  f.flows.publish(f.company,id,{revision:1},f.user);
+  return id;
+}
+function secondLine(f){
+  f.wa.saveRaw(f.company,{phoneId:'10002',wabaId:'20001',appSecret:'synthetic-secret',accessToken:'synthetic',testRecipient:'51900000001',graphVersion:'v25.0'},1);
+}
+test('line modes, preview and two products per line keep the original WhatsApp sender',async()=>{
+  const f=await fixture();
+  try{
+    secondLine(f);const lines=['10001','10002'];
+    publishCopy(f,'Joyas','joyas, accesorios',{folder:'Tienda',country:'pe'},lines);
+    publishCopy(f,'Cursos','curso',{ads:'1234'},lines);
+    publishCopy(f,'General','',{fallback:true},lines);
+    assert.throws(()=>publishCopy(f,'Duplicado','JOYAS'),/repetido/);
+    for(const [body,adId,want] of [['Accésorios','','Joyas'],['joyas','1234','Cursos'],['otra cosa','','General']]){
+      const r=await f.api('/flow-preview','POST',{phoneId:lines[0],body,adId});
+      assert.equal(r.body.name,want);
+    }
+    assert.equal(f.calls,0);
+    f.receive('joyas',0,{referral:{source_id:'1234',source_type:'ad'}});
+    f.receive('accesorios',0,{},lines[1]);await f.flows.flush();
+    assert.deepEqual(f.sendPaths.map((path,i)=>[path,f.sent[i].text.body]).sort(),[['/v25.0/10001/messages','Cursos'],['/v25.0/10002/messages','Joyas']]);
+    const update={phoneId:'10001',alias:'Mi línea',previous:'default',mode:'live'};
+    assert.equal((await f.api('/whatsapp/line','PUT',update)).status,400);
+    assert.equal((await f.api('/whatsapp/line','PUT',{...update,confirmLive:true})).status,200);
+    assert.equal((await f.api('/whatsapp/quality?phoneId=10001','POST',{})).body.quality,'GREEN');
+    const numbers=(await f.api('/whatsapp/numbers')).body.numbers;
+    assert.equal(numbers.find(n=>n.phoneId==='10001').activeFlows,3);
+    assert.equal(numbers.find(n=>n.phoneId==='10002').testOnly,true);
+    f.receive('mensaje',0,{from:'51900000002'});await f.flows.flush();assert.equal(f.sent.at(-1).text.body,'General');
+    assert.equal((await f.api('/whatsapp/line','PUT',{...update,previous:'live',mode:'paused'})).status,200);
+    f.receive('curso',0,{from:'51900000003'});await f.flows.flush();assert.equal(f.calls,3);
+    assert.equal(f.store.get("SELECT count(*) n FROM contacts WHERE phone='51900000003'").n,1);
+    f.store.run("UPDATE memberships SET role='admin' WHERE company_id=?",f.company);
+    assert.equal((await f.api('/whatsapp/line','PUT',{...update,previous:'paused',confirmLive:true})).status,403);
+  }finally{await f.close();}
+});
+test('a stop remains in effect on another line even if the chat is new',async()=>{
+  const f=await fixture();try{
+    secondLine(f);publishCopy(f,'Marketing de prueba','hola',{},['10001','10002']);
+    f.receive();f.receive('BAJA');f.receive('hola',0,{},'10002');await f.flows.flush();
+    assert.equal(f.calls,0);assert.equal(f.store.get('SELECT COUNT(*) n FROM contacts WHERE automation_paused=1').n,2);
+  }finally{await f.close();}
+});
+test('A/B previews are read-only. The same customer keeps a variant across both lines',async()=>{
+  const f=await fixture();try{
+    secondLine(f);
+    for(const [title,weight] of [['A',33],['B',33],['C',34]])publishCopy(f,title,'taller',{weight,experiment:'Taller'},['10001','10002']);
+    const preview=await f.api('/flow-preview','POST',{phoneId:'10001',body:'taller',customer:'51900000001'});
+    assert.equal(f.store.get('SELECT count(*) n FROM flow_assignments').n,0);
+    for(const id of ['10001','10002'])f.receive('taller',0,{},id);
+    await f.flows.flush();
+    assert.equal(f.store.get('SELECT count(*) n FROM flow_assignments').n,1);
+    assert.deepEqual(f.sent.map(x=>x.text.body),[preview.body.name,preview.body.name]);
+    const metrics=(await f.api('/flow-metrics')).body.metrics;
+    assert.equal(metrics.filter(x=>x.finished===1).length,2);
+    assert.equal(metrics.find(x=>!x.phone_id).customers,1);
+    assert.equal(metrics.find(x=>!x.phone_id).runs,2);
+  }finally{await f.close();}
+});
+test('paging returns older messages in order without crossing conversations',async()=>{
+  const f=await fixture();try{
+    secondLine(f);
+    for(let i=0;i<103;i++)f.receive('Texto '+i);
+    f.receive('Otro',0,{},'10002');
+    const page=await f.api('/contacts?phoneId=10001');
+    assert.equal(page.body.contacts.length,1);const id=page.body.contacts[0].id;
+    const current=(await f.api('/contacts/'+id+'/messages')).body;
+    assert.ok(current.hasMore);assert.equal(current.messages.length,100);
+    const before=current.messages[0].id;
+    const prev=(await f.api('/contacts/'+id+'/messages?before='+before)).body;
+    assert.equal(prev.messages.length,3);assert.equal(new Set([...prev.messages,...current.messages].map(m=>m.id)).size,103);
+    const other=f.store.get("SELECT id FROM contacts WHERE phone_id='10002'");
+    assert.equal((await f.api('/contacts/'+other.id+'/messages?before='+before)).status,404);
+  }finally{await f.close();}
+});
+
+
+async function ebookFixture(f,mode='prepaid',files=[],upgrade=false){
+  const graph=digitalSaleFlow(mode);
+  graph.nodes.find(node=>node.id==='charge').data.value='Instrucciones de pago de prueba';
+  graph.nodes.find(node=>node.id==='confirm').data.value='20';
+  graph.nodes.find(node=>node.id==='deliver').data.files=files;
+  for(const node of graph.nodes.filter(n=>n.data.kind==='plan'))Object.assign(node.data.sale,{product:'ebook-demo',link:'https://example.test/'+node.id});
+  if(upgrade){
+    const end=graph.edges.find(e=>e.target==='fin');
+    end.target='upgrade';
+    const items=['basico','charge','confirm','deliver'].map((id,i)=>{
+      const node=structuredClone(graph.nodes.find(n=>n.id===id));node.id=i===0?'upgrade':'next'+i;return node;
+    });
+    items[0].data.value='Completo';Object.assign(items[0].data.sale,{price:'5',previousPlan:'Premium',link:'https://example.test/extra'});
+    graph.nodes.push(...items);
+    graph.edges.push(...items.map((node,i)=>({id:'upgrade-'+i,source:node.id,target:items[i+1]?.id||'fin',sourceHandle:'next'})));
+  }
+  const flow=f.flows.save(f.company,null,{graph},f.user);
+  f.flows.publish(f.company,flow.id,{revision:1},f.user);
+  f.receive('quiero el ebook');await f.flows.flush();
+  f.receive('',0,{type:'interactive',context:{id:'wamid.out.1'},interactive:{type:'button_reply',button_reply:f.sent[0].interactive.action.buttons[1].reply}});
+  await f.flows.flush();
+  const id=f.store.get('SELECT id FROM contacts').id,path='/contacts/'+id+'/orders';
+  const [order]=(await f.api(path)).body.orders;
+  return {graph,flow,path,order};
+}
+test('republishing preserves a pending sale and its link. An upgrade needs a separate payment',async()=>{
+  const f=await fixture();try{
+    const {flow,graph,path,order}=await ebookFixture(f,'prepaid',[],true);
+    graph.nodes.find(n=>n.id==='premium').data.sale.link='https://example.test/updated';
+    f.flows.save(f.company,flow.id,{graph,revision:1},f.user);f.flows.publish(f.company,flow.id,{revision:2},f.user);
+    const old=await f.api('/flows/'+flow.id+'/versions?revision=1');
+    assert.equal(old.body.graph.nodes.find(n=>n.id==='premium').data.sale.link,'https://example.test/premium');
+    const data={orderId:order.id,amount:'20.00',reference:'PAG-001'};
+    assert.equal((await f.api(path,'POST',{...data,currency:'USD'})).status,400);
+    assert.ok((await f.api(path,'POST',data)).body.resumed);
+    await f.flows.flush();
+    assert.match(f.sent.at(-2).text.body,/example.test\/premium/);
+    const next=(await f.api(path)).body.orders.find(o=>o.id!==order.id);
+    assert.equal(next.cents,500);assert.equal(next.delivery_id,null);
+    assert.equal((await f.api(path,'POST',{...data,orderId:next.id,amount:'5.00'})).status,409);
+    assert.ok((await f.api(path,'POST',{...data,orderId:next.id,amount:'5',reference:'PAG-002'})).body.resumed);
+    await f.flows.flush();assert.match(f.sent.at(-1).text.body,/example.test\/extra/);
+    assert.equal((await f.api('/flow-metrics')).body.metrics[0].buyers,1);
+    assert.equal((await f.api('/sales-dashboard?product=ebook-demo&phoneId=10001')).body.currencies[0].confirmed_cents,2500);
+    assert.equal((await f.api('/sales-dashboard?product=otro')).body.recent.length,0);
+    assert.equal((await f.api('/sales-dashboard?phoneId=10002')).body.recent.length,0);
+  }finally{await f.close();}
+});
+test('a voluntary contribution does not become debt or send a payment reminder',async()=>{
+  const f=await fixture();try{
+    const {path,order}=await ebookFixture(f,'gift');
+    assert.ok(order.delivery_id);
+    assert.equal(f.store.get('SELECT due FROM flow_runs').due,null);
+    assert.equal((await f.api('/sales-dashboard')).body.queues.collect,0);
+    assert.ok((await f.api(path,'POST',{orderId:order.id,amount:'30',reference:'APORTE-001'})).body.resumed);
+    await f.flows.flush();
+    assert.equal((await f.api('/sales-dashboard')).body.currencies[0].confirmed_cents,3000);
+  }finally{await f.close();}
+});
+test('a failed asset is retried separately, once, without repeating the sale or the access link',async()=>{
+  const f=await fixture();try{
+    const form=new FormData();form.set('file',new Blob(['%PDF-1.4 synthetic test'],{type:'application/pdf'}),'ejemplo.pdf');
+    const upload=await f.api('/flow-files','POST',form);
+    assert.equal(upload.status,201,upload.body.error);
+    const file=upload.body.file;
+    assert.equal((await f.api('/flow-files')).body.files[0].id,file.id);
+    const {path,order}=await ebookFixture(f,'prepaid',[file.id]);
+    f.setMode('bad-upload');
+    await f.api(path,'POST',{orderId:order.id,amount:'20',reference:'PDF-123'});await f.flows.flush();
+    const first=(await f.api(path)).body.orders[0];
+    assert.equal(first.files[0].status,'failed');
+    assert.equal((await f.api('/sales-dashboard')).body.queues.deliver,1);
+    const data={action:'retry-file',orderId:order.id,assetId:file.id,attempts:1};
+    f.setMode('ok');
+    const retry=await f.api(path,'POST',data);
+    assert.equal(retry.status,200,retry.body.error);
+    assert.equal((await f.api(path,'POST',data)).status,409);
+    assert.equal(f.sent.filter(x=>x.document).length,1);
+    assert.equal((await f.api(path)).body.orders[0].files[0].status,'accepted');
+    assert.equal((await f.api('/sales-dashboard')).body.queues.deliver,0);
+    assert.equal(f.sent.filter(x=>x.text?.body.includes('example.test')).length,1);
   }finally{await f.close();}
 });

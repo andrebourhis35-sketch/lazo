@@ -239,3 +239,49 @@
   --sales-active:#207a73;--sales-highlight:#315dcb;--sales-atmosphere:#cee1fa;--sales-track:#dce7f9;
 }
 .visual-preview[data-lazo-theme="light"] .app[data-view="sales"] .sales-filters select{color-scheme:light}
+
+/* Línea de origen, estado de envío y navegación compacta. */
+.visual-preview .lines-card{border-radius:15px;border:1px solid var(--line,#334966);background:var(--surface,#15243b);padding:16px;margin-bottom:14px;min-width:0}
+.visual-preview .lines-card .lines-heading{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:10px}
+.visual-preview .lines-card table{width:100%;font-size:13px;white-space:nowrap;border-collapse:collapse;color:inherit}
+.visual-preview .lines-card :is(th,td){padding:10px 12px;text-align:left;border-bottom:1px solid var(--line,#334966);background:transparent;color:inherit}
+.visual-preview .lines-card :is(th,small,.muted){font-size:12px;color:var(--muted,#a6bedb)}
+.visual-preview .lines-card small{display:block;margin-top:3px}
+.visual-preview .lines-card .line-selected{background:#647cff1a}
+.visual-preview .lines-card .line-pill{padding:3px 8px;background:#6e8fff24;border-radius:10px}
+.visual-preview .lines-card .line-pill[data-mode="live"]{background:#28d7ba28}
+.visual-preview .lines-card .line-pill[data-mode="paused"],.line-state:not(:empty){background:#f8a7412b}
+.visual-preview #line-settings{display:grid;gap:10px;align-items:start;margin:12px 0}
+.visual-preview #line-settings .muted{margin:0}
+.visual-preview .line-state:not(:empty){margin-left:6px;padding:1px 6px;border-radius:5px}
+.visual-preview .inbox .load-page{display:block;width:fit-content;align-self:center;margin:8px auto;font-size:12px}
+.visual-preview .inbox-number{display:grid;gap:3px;padding:0 10px 6px;font-size:11px}
+.visual-preview .inbox-number select{width:100%;min-width:0;font-size:12px;padding:6px}
+.visual-preview .app[data-view="conversations"] #send-form .reply-label{display:block;grid-column:1/-1;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px}
+#nav-size{display:none}
+@media(min-width:1001px){
+  .visual-preview .app[data-view] #nav-size{display:block;align-self:flex-end;line-height:1;padding:2px 8px;margin:2px 0 -28px;z-index:2;font-size:19px}
+  .visual-preview .app[data-view].nav-compact #nav-size{margin:0 auto 12px}
+  .visual-preview .app[data-view].nav-compact .sidebar{width:62px;min-width:62px;padding:11px 6px}
+  .visual-preview .app[data-view].nav-compact .sidebar :is(.brand,.workspace-picker,.sidebar-bottom){display:none}
+  .visual-preview .app[data-view].nav-compact .sidebar nav :is(button,a){font-size:0;gap:0;padding:6px;justify-content:center}
+  .visual-preview .app[data-view].nav-compact .sidebar nav :is(button,a)>span{font-size:15px}
+}
+
+.visual-preview[data-lazo-theme="dark"] .app[data-view="conversations"] .inbox-number select,
+.visual-preview[data-lazo-theme="dark"] .inbox-number select option{color-scheme:dark;background:#12243d;color:#ecf3ff;border:1px solid #415777}
+.visual-preview[data-lazo-theme="light"] .app[data-view="conversations"] .inbox-number select{color-scheme:light;background:white;color:#152845;border:1px solid #bbcae2}
+.visual-preview .app[data-view="sales"] .sales-filters select{max-width:15rem;text-overflow:ellipsis}
+.visual-preview .app[data-view="sales"] .sales-filters{flex-wrap:wrap}
+.visual-preview .lines-card .table-scroll{max-width:100%;overflow:auto}
+@media(max-width:620px){
+  .visual-preview .lines-card{padding:10px}
+  .visual-preview .lines-card table,.visual-preview .lines-card tbody{display:block;white-space:normal;min-width:0}
+  .visual-preview .lines-card thead{display:none}
+  .visual-preview .lines-card tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border:1px solid var(--line,#334966);border-radius:12px;margin:8px 0}
+  .visual-preview .lines-card tr td{padding:7px;overflow-wrap:anywhere;border:0}
+  .visual-preview .lines-card tr td:first-child{grid-column:1/-1}
+  .visual-preview .lines-card tr td:last-child{grid-column:2;grid-row:1;text-align:right}
+  .visual-preview .lines-card tr td:first-child{grid-column:1;grid-row:1}
+  .visual-preview .lines-card tr td[data-field]::before{content:attr(data-field);display:block;font-size:11px;color:var(--muted,#a6bedb);margin-bottom:3px}
+}

@@ -1,3 +1,4 @@
+import {cleanRules,entry,matchEntry} from './routing.js';
 export const DRAFT_KEY = 'lazo.laboratorio.flujos.v1';
 export const BLOCKS = {
   trigger: { name: 'Inicio', description: 'Cuando llega una palabra clave', group: 'Entrada' },
@@ -90,7 +91,7 @@ export function chainedWelcomeFlow() {
 }
 
 export function digitalSaleFlow(mode = 'prepaid') {
-  const checkout = mode === 'postpaid' ? ['deliver','charge','confirm'] : ['charge','confirm','deliver'];
+  const checkout = mode !== 'prepaid' ? ['deliver','charge','confirm'] : ['charge','confirm','deliver'];
   const nodes = [
     createNode('trigger','inicio',{x:40,y:150}),
     createNode('buttons','oferta',{x:340,y:150}),
@@ -111,7 +112,7 @@ export function digitalSaleFlow(mode = 'prepaid') {
     ['basico',checkout[0],'next'], ['premium',checkout[0],'next'],
     ...checkout.map((kind,index)=>[kind,checkout[index+1]||'fin','next']),
   ];
-  return {version:1,name:mode==='postpaid'?'Venta contra entrega digital':'Venta con pago anticipado',
+  return {version:1,name:mode==='gift'?'Entrega con aporte voluntario':mode==='postpaid'?'Venta contra entrega digital':'Venta con pago anticipado',
     nodes,edges:links.map(([source,target,sourceHandle])=>({id:source+'-'+sourceHandle,source,target,sourceHandle,type:'smoothstep'}))};
 }
 
@@ -240,10 +241,11 @@ function validateSalePaths(start,nodes,edges,errors) {
     const node=byId.get(id);
     if(!node)continue;
     if(node.kind==='plan') {
-      if(mode)errors.push('Cada recorrido de venta admite un plan.');
+      if(mode&&!(confirmed&&delivered))errors.push('Completa el cobro y la entrega antes de añadir otro plan.');
+      charged=confirmed=delivered=false;
       mode=node.sale.mode;
     } else if(node.kind==='charge') {
-      if(!mode||charged||mode==='postpaid'&&!delivered)errors.push('Conecta Cobrar después de elegir un plan y, en contra entrega, después de Entregar producto.');
+      if(!mode||charged||mode!=='prepaid'&&!delivered)errors.push('Conecta Cobrar después de elegir un plan y, en contra entrega, después de Entregar producto.');
       charged=true;
     } else if(node.kind==='confirm') {
       if(!charged||confirmed)errors.push('Conecta un solo Confirmar pago después de Cobrar.');
@@ -265,11 +267,12 @@ export function parseDraft(raw) {
   const ids = new Set();
   const nodes = flow.nodes.map(node => {
     if (!node || typeof node.id !== 'string' || !/^[\w-]{1,80}$/.test(node.id) || ids.has(node.id) || !Object.hasOwn(BLOCKS, node.data?.kind) || typeof node.data.label !== 'string' || node.data.label.length > 90 || typeof node.data.value !== 'string' || node.data.value.length > 2000 || !Number.isFinite(node.position?.x) || !Number.isFinite(node.position?.y) || Math.abs(node.position.x) > 20000 || Math.abs(node.position.y) > 20000) throw new Error('El borrador contiene un bloque incompatible.');
-    const { kind, label, value, choices, sale } = node.data;
+    const { kind, label, value, choices, sale, files } = node.data;
+    if(files!==undefined&&(!['message','deliver'].includes(kind)||!Array.isArray(files)||files.length>40||new Set(files).size!==files.length||!files.every(id=>typeof id==='string'&&/^[a-f0-9-]{36}$/.test(id))))throw Error('Revisa la lista de archivos.');
     if (kind === 'buttons' && (!Array.isArray(choices) || (choices.length < 2 || choices.length > 3) || choices.some(choice => typeof choice !== 'string' || choice.length > 20))) throw new Error('El borrador contiene botones incompatibles.');
     let cleanSale;
     if (kind === 'plan') {
-      if (!sale || typeof sale.product!=='string' || sale.product.length>50 || typeof sale.price!=='string' || sale.price.length>12 || !['PEN','USD','EUR'].includes(sale.currency) || typeof sale.link!=='string' || sale.link.length>1500 || !['prepaid','postpaid'].includes(sale.mode) || typeof sale.previousPlan!=='string' || sale.previousPlan.length>100) throw new Error('El plan de venta tiene un formato incompatible.');
+      if (!sale || typeof sale.product!=='string' || sale.product.length>50 || typeof sale.price!=='string' || sale.price.length>12 || !['PEN','USD','EUR'].includes(sale.currency) || typeof sale.link!=='string' || sale.link.length>1500 || !['prepaid','postpaid','gift'].includes(sale.mode) || typeof sale.previousPlan!=='string' || sale.previousPlan.length>100) throw new Error('El plan de venta tiene un formato incompatible.');
       cleanSale={product:sale.product,price:sale.price,currency:sale.currency,link:sale.link,mode:sale.mode,previousPlan:sale.previousPlan};
       for(const [key,limit] of [['name',100],['bonuses',900]]){
         if(sale[key]===undefined)continue;
@@ -278,7 +281,7 @@ export function parseDraft(raw) {
       }
     }
     ids.add(node.id);
-    return { id: node.id, type: 'lazo', position: { x: node.position.x, y: node.position.y }, data: { kind, label, value, ...(kind === 'buttons' ? { choices } : {}), ...(cleanSale ? {sale:cleanSale} : {}) } };
+    return { id: node.id, type: 'lazo', position: { x: node.position.x, y: node.position.y }, data: { kind, label, value, ...(kind==='trigger'&&node.data.rules?{rules:cleanRules(node.data.rules)}:{}), ...(kind === 'buttons' ? { choices } : {}), ...(cleanSale ? {sale:cleanSale} : {}), ...(files?.length?{files}: {}) } };
   });
   const edgeIds = new Set();
   const edges = flow.edges.map(edge => {
@@ -289,7 +292,7 @@ export function parseDraft(raw) {
   return { version: 1, name: flow.name, nodes, edges };
 }
 
-export function simulateFlow(flow, { aiOutcome = 'answered', paymentConfirmed = true, name = 'Lucía', incoming = 'Hola', answer = 'Quiero el catálogo' } = {}) {
+export function simulateFlow(flow, { aiOutcome = 'answered', useInbound = false, paymentConfirmed = true, name = 'Lucía', adId = '', incoming = 'Hola', answer = 'Quiero el catálogo' } = {}) {
   const errors = validateFlow(flow);
   if (errors.length) {
     const stoppedAt=flow.nodes.find(node=>errors[0].includes('«'+node.data.label+'»'))?.id;
@@ -298,9 +301,9 @@ export function simulateFlow(flow, { aiOutcome = 'answered', paymentConfirmed = 
   const steps = [], tags = new Set(); let assigned = '', minutes = 0, plan = null;
   const answers = String(answer).split('\n').map(item => item.trim()).filter(Boolean);
   const menus = [];
-  let answerIndex = 0;
+  let answerIndex = 0, lastInbound=incoming;
   let current = flow.nodes.find(node => node.data.kind === 'trigger');
-  if (current.data.value.trim() && !normalize(incoming).includes(normalize(current.data.value))) return { errors: ['El mensaje de prueba no coincide con la palabra clave de Inicio.'], stoppedAt:current.id, steps, tags: [], assigned, minutes };
+  if ((current.data.value.trim()||current.data.rules?.ads) && !matchEntry(entry(flow),incoming,adId)) return { errors: ['El mensaje de prueba no coincide con la palabra clave de Inicio.'], stoppedAt:current.id, steps, tags: [], assigned, minutes };
   for (let count = 0; current && count < 90; count++) {
     const { kind, label, value } = current.data;
     let detail = '', output = 'next';
@@ -316,9 +319,10 @@ export function simulateFlow(flow, { aiOutcome = 'answered', paymentConfirmed = 
       answerIndex++;
       menus.push(current.id);
       output = 'option-' + (index + 1);
+      lastInbound=current.data.choices[index];
       detail += ' · Opción elegida: ' + current.data.choices[index];
     }
-    if (kind === 'condition') { output = normalize(answer).includes(normalize(value)) ? 'yes' : 'no'; detail = `Respuesta: «${answer}». Camino: ${output === 'yes' ? 'Sí' : 'No'}.`; }
+    if (kind === 'condition') { const valueToCheck=useInbound?lastInbound:answer;output = normalize(valueToCheck).includes(normalize(value)) ? 'yes' : 'no'; detail = `Respuesta: «${valueToCheck}». Camino: ${output === 'yes' ? 'Sí' : 'No'}.`; }
     if (kind === 'wait') { minutes += Number(value); detail = `Se adelantan ${value} minutos. La prueba no espera en tiempo real.`; }
     if (kind === 'plan') { plan=current.data.sale; detail='Plan '+value+' · '+plan.currency+' '+plan.price; }
     if (kind === 'charge') detail=plan?'Cobro simulado · '+plan.currency+' '+plan.price:'Falta elegir un plan.';
