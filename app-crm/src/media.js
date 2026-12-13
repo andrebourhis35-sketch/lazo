@@ -50,9 +50,9 @@ export function mediaFiles(store,config,fetchImpl,credentials) {
     const own=store.get("SELECT coalesce(sum(size),0) AS n FROM media_assets WHERE company_id=? AND id<>? AND state IN ('ready','pending')",company,exclude).n;
     return total+size<=totalLimit&&own+size<=companyLimit;
   }
-  function saveUpload(company,file) {
+  function saveUpload(company,file,library=false) {
     const bytes=Buffer.from(file.bytes),mime=file.mime;
-    requireThat(mediaLimits[mime],'Elige una imagen JPG/PNG o un documento PDF.',415);
+    requireThat(mediaLimits[mime]||library&&mime==='audio/ogg','Elige una imagen JPG/PNG o un documento PDF.',415);
     validateMedia(bytes,mime);
     const asset={id:randomUUID(),company_id:company};
     const filename=mediaFilename(file.filename,mime),hash=createHash('sha256').update(bytes).digest('hex');

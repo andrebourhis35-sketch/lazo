@@ -3,7 +3,7 @@ export async function connectFlowsServer() {
   if(!response.ok)throw new Error(response.status===401?'Inicia sesión en LAZO para guardar y activar flujos. Puedes seguir simulando sin iniciar sesión.':'No se pudo conectar con tu empresa. Recarga para reintentar.');
   const identity=await response.json();
   const request=async(path,method='GET',data)=>{
-    const result=await fetch('/api/crm'+path,{method,credentials:'same-origin',headers:{'Content-Type':'application/json','X-Lazo-Client':'1','X-CSRF-Token':identity.csrf,'X-Lazo-Company':identity.company.id,'X-Lazo-User':identity.user.id},body:data===undefined?undefined:JSON.stringify(data)});
+    const result=await fetch('/api/crm'+path,{method,credentials:'same-origin',headers:{...(data instanceof FormData?{}:{'Content-Type':'application/json'}),'X-Lazo-Client':'1','X-CSRF-Token':identity.csrf,'X-Lazo-Company':identity.company.id,'X-Lazo-User':identity.user.id},body:data===undefined||data instanceof FormData?data:JSON.stringify(data)});
     let body;try{body=await result.json();}catch{throw new Error('El servidor no devolvió una respuesta válida.');}
     if(!result.ok){const error=new Error(body.error||'No se pudo completar la operación.');error.contextChanged=[401,403].includes(result.status)||body.code==='CONTEXT_CHANGED';throw error;}
     return body;

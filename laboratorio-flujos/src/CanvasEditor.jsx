@@ -14,7 +14,8 @@ import { MultiSelector } from '@astryxdesign/core/MultiSelector';
 import { Selector } from '@astryxdesign/core/Selector';
 import { Drawer, DrawerHeader } from '@astryxdesign/core/Drawer';
 import { ReactFlow, ReactFlowProvider, Background, BackgroundVariant, Controls, MiniMap, Panel, BaseEdge, EdgeLabelRenderer, getSmoothStepPath, Handle, Position, MarkerType, useNodesState, useEdgesState, useReactFlow, useUpdateNodeInternals } from '@xyflow/react';
-import { ArrowLeft, CircleDollarSign, PackageCheck, ShoppingBag, Check, CheckCheck, CircleCheck, Clock3, Copy, GitBranch, Lightbulb, Maximize2, MessageCircle, Moon, MousePointer2, Pause, Play, Plus, RotateCcw, Save, Search, Settings2, ShieldCheck, Sun, Tag, Trash2, UserRound, Zap } from 'lucide-react';
+import {entry,folded} from '../../app-crm/src/routing.js';
+import { Ellipsis, ArrowLeft, CircleDollarSign, PackageCheck, ShoppingBag, Check, CheckCheck, CircleCheck, Clock3, Copy, GitBranch, Lightbulb, Maximize2, MessageCircle, Moon, MousePointer2, Pause, Play, Plus, RotateCcw, Save, Search, Settings2, ShieldCheck, Sun, Tag, Trash2, UserRound, Zap } from 'lucide-react';
 import { lazoTheme } from './theme.js';
 import { connectFlowsServer } from './server-client.mjs';
 import {readWorkspaceTheme,saveWorkspaceTheme,themeKey} from '../../app-crm/public/workspace-theme.js';
@@ -136,23 +137,25 @@ function OfferPicker({offers,onUpdate}) {
   </VStack>;
 }
 
-function Inspector({ node, onUpdate, onDuplicate, onDelete, members, offers, thirdButtonConnected }) {
+function Inspector({ info, node, onUpdate, onDuplicate, onDelete, members, offers, thirdButtonConnected }) {
   if (!node) return <VStack padding={4} gap={4}><Icon icon={MousePointer2} color="accent" size="lg" /><Heading level={4}>Cada bloque tiene una función</Heading><Text color="secondary">Selecciona uno en el lienzo para editar sus propiedades.</Text></VStack>;
   const { kind, label, value } = node.data;
-  const field = { trigger: 'Palabra clave', condition: 'La respuesta contiene', wait: 'Tiempo en minutos', reminder: 'Minutos sin respuesta', tag: 'Nombre de la etiqueta', assign: 'Equipo o asesor' }[kind];
+  const field = { condition: 'El último mensaje del cliente contiene', wait: 'Tiempo en minutos', reminder: 'Minutos sin respuesta', tag: 'Nombre de la etiqueta', assign: 'Equipo o asesor' }[kind];
   return <VStack gap={5} padding={4}>
     <HStack gap={3} vAlign="center"><HStack hAlign="center" vAlign="center" style={{ ...styles.iconWell, color: COLORS[kind] }}><Icon icon={ICONS[kind]} color="inherit" size="md" /></HStack><VStack gap={1}><Text style={styles.eyebrow}>Propiedades</Text><Heading level={4}>{BLOCKS[kind].name}</Heading></VStack></HStack>
     <TextInput label="Nombre del bloque" value={label} onChange={next => onUpdate({ label: next.slice(0, 90) })} />
+    {kind==='trigger'&&<ActivationFields data={node.data} onUpdate={onUpdate}/>}
+    {info&&['message','deliver'].includes(kind)&&<Materials key={node.id} info={info} node={node} onUpdate={onUpdate}/>}
     {kind === 'message' ? <VStack gap={3}><TextArea label="Contenido del mensaje" value={value} onChange={next => onUpdate({ value: next.slice(0, 2000) })} rows={6} maxLength={2000} description="Personaliza el texto con el nombre del contacto." /><Button label="Insertar nombre del contacto" variant="secondary" size="sm" onClick={() => onUpdate({ value: (value + ' {{nombre}}').slice(0, 2000) })}>{'{{nombre}}'}</Button></VStack> : ['assign','handoff'].includes(kind) && members ? <VStack gap={2}><Text weight="semibold">Responsable de la empresa</Text>{members.map(member => <Button key={member.id} label={member.name} variant={value === member.id ? 'primary' : 'secondary'} onClick={() => onUpdate({ value: member.id })} />)}</VStack> : field && <TextInput label={field} value={value} inputMode={['wait','reminder'].includes(kind) ? 'numeric' : 'text'} onChange={next => onUpdate({ value: next.slice(0, kind === 'wait' ? 5 : 100) })} description={kind === 'trigger' ? 'La activación real requiere una palabra clave.' : kind === 'condition' ? 'La comparación ignora mayúsculas y tildes.' : kind === 'wait' ? 'Para envíos reales, usa de 1 a 1380 minutos dentro de la ventana de WhatsApp. En el simulador, el reloj avanza al instante.' : undefined} />}
     {kind === 'message' && <VStack gap={3}><Text style={styles.eyebrow}>Así lo verá el contacto</Text><VStack gap={2} style={styles.bubble}><Text as="p" size="sm" style={{ whiteSpace: 'pre-wrap', lineHeight: 1.8 }}>{value.replaceAll('{{nombre}}', 'Lucía') || 'Tu mensaje aparecerá aquí.'}</Text><HStack hAlign="end" gap={1} vAlign="center"><Text size="sm" color="secondary">Vista previa</Text><Icon icon={CheckCheck} size="xsm" color="accent" /></HStack></VStack></VStack>}
     {kind === 'plan' && <VStack gap={3}>
       <OfferPicker key={node.id} offers={offers} onUpdate={onUpdate} />
       <TextInput label="Código de producto" value={node.data.sale.product} onChange={next=>onUpdate({sale:{...node.data.sale,product:next.slice(0,50)}})} description="Usa el mismo código en los planes del mismo infoproducto. Ejemplo: recetas-rapidas." />
       <TextInput label="Nombre del plan" value={value} onChange={next=>onUpdate({value:next.slice(0,100)})} />
-      <TextInput label="Importe" value={node.data.sale.price} inputMode="decimal" onChange={next=>onUpdate({sale:{...node.data.sale,price:next.slice(0,12)}})} />
+      <TextInput label={node.data.sale.mode==='gift'?'Aporte mínimo':'Importe'} value={node.data.sale.price} inputMode="decimal" onChange={next=>onUpdate({sale:{...node.data.sale,price:next.slice(0,12)}})} />
       <HStack gap={2} wrap="wrap">{['PEN','USD','EUR'].map(currency=><Button key={currency} label={currency} variant={node.data.sale.currency===currency?'primary':'secondary'} onClick={()=>onUpdate({sale:{...node.data.sale,currency}})} />)}</HStack>
       <TextInput label="Enlace HTTPS de entrega" value={node.data.sale.link} onChange={next=>onUpdate({sale:{...node.data.sale,link:next.slice(0,1500)}})} />
-      <HStack gap={2} wrap="wrap">{[['prepaid','Pago anticipado'],['postpaid','Contra entrega']].map(([mode,title])=><Button key={mode} label={title} variant={node.data.sale.mode===mode?'primary':'secondary'} onClick={()=>onUpdate({sale:{...node.data.sale,mode}})} />)}</HStack>
+      <HStack gap={2} wrap="wrap">{[['prepaid','Pago anticipado'],['postpaid','Contra entrega'],['gift','Aporte voluntario']].map(([mode,title])=><Button key={mode} label={title} variant={node.data.sale.mode===mode?'primary':'secondary'} onClick={()=>onUpdate({sale:{...node.data.sale,mode}})} />)}</HStack>
       <TextInput label="Plan previo requerido (opcional)" value={node.data.sale.previousPlan} onChange={next=>onUpdate({sale:{...node.data.sale,previousPlan:next.slice(0,100)}})} description="Para vender una mejora, configura aquí el nombre exacto del plan anterior y cobra solo la diferencia." />
     </VStack>}
     {['charge','deliver'].includes(kind) && <TextArea label={kind==='charge'?'Instrucciones para pagar':'Texto de entrega'} value={value} rows={5} maxLength={2000} onChange={next=>onUpdate({value:next.slice(0,2000)})} description={kind==='charge'?'LAZO añade el importe y la moneda del plan.':'LAZO añade el enlace configurado en el plan.'} />}
@@ -176,7 +179,7 @@ function Inspector({ node, onUpdate, onDuplicate, onDelete, members, offers, thi
     {kind === 'condition' && <VStack padding={3} gap={3} style={styles.note}><Pill icon={GitBranch}>Dos caminos posibles</Pill><Text size="sm" color="secondary">Sí: el texto contiene la expresión indicada. No: continúa por la otra salida.</Text></VStack>}
     {kind === 'end' && <Text color="secondary" size="sm">El recorrido termina aquí. Este bloque no necesita una salida.</Text>}
     <VStack gap={2} style={{ borderBlockStart: stroke, paddingBlockStart: 'var(--spacing-4)' }}><Button label="Duplicar bloque" icon={<Icon icon={Copy} size="sm" />} onClick={onDuplicate} /><Button label="Eliminar bloque" variant="ghost" icon={<Icon icon={Trash2} size="sm" />} onClick={onDelete} /></VStack>
-    <Text size="sm" color="secondary">Los cambios se reflejan en el lienzo. Usa Guardar borrador para conservarlos en este navegador.</Text>
+    <Text size="sm" color="secondary">Los cambios se reflejan en el lienzo. Pulsa Guardar para conservar el borrador.</Text>
   </VStack>;
 }
 
@@ -186,16 +189,17 @@ function Simulation({ flow, onPath }) {
   const menus = flow.nodes.filter(node => node.data.kind === 'buttons');
   const choices = menus[0]?.data.choices;
   const [answer, setAnswer] = useState(choices ? '' : 'Quiero ver el catálogo');
+  const [adId,setAdId]=useState('');
   const [paymentConfirmed,setPaymentConfirmed]=useState(true);
   const [aiOutcome,setAiOutcome] = useState('answered');
   const [result, setResult] = useState(null);
-  const run = (selection = answer) => { const next = simulateFlow(flow, { name, incoming, answer: selection, aiOutcome, paymentConfirmed }); setResult(next); onPath(next.steps,next.stoppedAt); };
+  const run = (selection = answer) => { const next = simulateFlow(flow, { name, incoming, adId, useInbound:true, answer: selection, aiOutcome, paymentConfirmed }); setResult(next); onPath(next.steps,next.stoppedAt); };
   const play = () => { if (choices) { setAnswer(''); run(''); } else run(); };
   return <VStack padding={4} gap={5}>
     <VStack padding={3} gap={2} style={styles.note}><Pill>Prueba local con datos ficticios</Pill><Text size="sm" color="secondary">No usa tu WhatsApp ni envía mensajes. Las esperas se adelantan y las acciones se muestran en este recorrido.</Text></VStack>
     <TextInput label="Nombre del contacto de prueba" value={name} onChange={v => setName(v.slice(0, 80))} />
     <TextInput label="Mensaje que inicia el flujo" value={incoming} onChange={v => setIncoming(v.slice(0, 500))} />
-    {!choices && <TextInput label="Respuesta del contacto" value={answer} onChange={v => setAnswer(v.slice(0,500))} />}
+    {entry(flow).ads&&<TextInput label="ID de anuncio de prueba" value={adId} onChange={v=>setAdId(v.slice(0,40))}/>}
     {flow.nodes.some(node => node.data.kind === 'ai') && <HStack gap={2} wrap="wrap">
       <Button label="Simular respuesta de IA" variant={aiOutcome==='answered'?'primary':'secondary'} onClick={()=>setAiOutcome('answered')} />
       <Button label="Simular traspaso a asesor" variant={aiOutcome==='handoff'?'primary':'secondary'} onClick={()=>setAiOutcome('handoff')} />
@@ -244,12 +248,139 @@ function RunHistory({runs,onFocus}) {
   </VStack>);
 }
 
-const numberLabel=number=>number.number||'ID Meta …'+number.phoneId.slice(-6);
-function FlowLibrary({info,flows,loading,busy,onWorkspace,onOpen,onNew,onDemo,status,mode,changeMode}) {
-  const [query,setQuery]=useState('');
-  const [line,setLine]=useState('all');
-  const selected=info?.workspaces.find(space=>space.id===info.identity.company.id);
-  const visible=flows.filter(doc=>doc.graph.name.toLocaleLowerCase('es').includes(query.trim().toLocaleLowerCase('es'))&&(line==='all'||doc.phoneIds.includes(line)||doc.activePhoneIds.includes(line)));
+function ActivationFields({data,onUpdate}){
+  const rules=data.rules||{};
+  const patch=values=>onUpdate({rules:{...rules,...values}});
+  return <VStack gap={3}>
+    <TextArea label="Frases de inicio" description="Hasta 50, separadas por comas. Se ignoran mayúsculas y tildes." value={data.value} rows={3} maxLength={2000} onChange={value=>onUpdate({value})}/>
+    <TextArea label="IDs de anuncios" description="Los anuncios tienen prioridad sobre las frases." rows={2} value={rules.ads||''} maxLength={2200} onChange={ads=>patch({ads})}/>
+    <TextInput label="Carpeta o producto" value={rules.folder||''} onChange={v=>patch({folder:v.slice(0,60)})}/>
+    <HStack gap={2} wrap="wrap">
+      <TextInput width="9rem" label="País (PE, PA, EC…)" value={rules.country||''} onChange={v=>patch({country:v.replace(/[^a-z]/gi,'').slice(0,2).toUpperCase()})}/>
+      <TextInput width="9rem" label="Prioridad (0 a 99)" inputMode="numeric" value={String(rules.priority??0)} onChange={v=>patch({priority:v.replace(/\D/g,'').slice(0,2)})}/>
+    </HStack>
+    <Text size="sm" color="secondary">Gana la prioridad más alta. En caso de empate se prefiere la frase más larga.</Text>
+    <HStack gap={2} wrap="wrap">
+      <Button size="sm" variant={rules.repeat===false?'secondary':'primary'} label={rules.repeat===false?'Una vez por contacto':'Repetible'} onClick={()=>patch({repeat:rules.repeat===false})}/>
+      <Button size="sm" variant={rules.fallback?'primary':'secondary'} label={rules.fallback?'Bienvenida activa':'Usar como bienvenida'} onClick={()=>patch({fallback:!rules.fallback})}/>
+    </HStack>
+    <Text size="sm" color="secondary">La bienvenida atiende mensajes que no coinciden con otro flujo.</Text>
+    <Text weight="semibold">Prueba A/B</Text>
+    <TextInput label="Grupo de variantes (opcional)" value={rules.experiment||''} onChange={v=>patch({experiment:v.slice(0,50)})} description="Usa el mismo grupo, líneas y activadores en cada variante. El reparto solo afecta a nuevos clientes."/>
+    {rules.experiment&&<TextInput label="Peso de esta variante (1 a 100)" description="Pesos 1 y 1 reparten a partes iguales. Pesos 3 y 1 reparten 75 % y 25 %." value={String(rules.weight??1)} onChange={v=>patch({weight:v.replace(/\D/g,'').slice(0,3)})}/>}
+    <Text weight="semibold">Horarios de seguimiento</Text>
+    <HStack gap={2} wrap="wrap">{[['from','Desde'],['to','Hasta']].map(([k,l])=><TextInput key={k} width="9rem" label={l} placeholder={k==='from'?'07:00':'22:00'} value={rules[k]||''} onChange={v=>patch({[k]:v.slice(0,5)})}/>)}</HStack>
+    <Text color="secondary" size="sm">Hora de Lima, Quito y Panamá. Deja ambos campos vacíos para no limitar el horario. Se respeta la ventana de WhatsApp.</Text>
+  </VStack>;
+}
+function Materials({info,node,onUpdate}){
+  const [options,setOptions]=useState([]);
+  const [error,setError]=useState('');
+  const [sending,setSending]=useState(false);
+  const target=useRef(null);
+  const ids=node.data.files||[];
+  useEffect(()=>{let mounted=true;info.request('/flow-files').then(d=>{if(mounted)setOptions(d.files);}).catch(e=>setError(e.message));return()=>{mounted=false;};},[info]);
+  async function upload(event){
+    const files=[...event.target.files];event.target.value='';
+    setSending(true);setError('');
+    try{
+      for(const file of files){
+        const body=new FormData();body.append('file',file);
+        const {file:saved}=await info.request('/flow-files','POST',body);
+        setOptions(prev=>[saved,...prev]);
+      }
+      setError('Archivos subidos. Elígelos en la lista para adjuntarlos.');
+    }catch(e){setError(e.message);}finally{setSending(false);}
+  }
+  return <VStack gap={2}>
+    <Text weight="semibold">Material adjunto</Text>
+    <input ref={target} type="file" hidden multiple accept=".jpg,.jpeg,.png,.pdf,.ogg" onChange={upload}/>
+    <Button size="sm" isDisabled={sending} label={sending?'Subiendo…':'Subir PDF, imagen o audio OGG'} onClick={()=>target.current?.click()}/>
+    {!!options.length&&<MultiSelector label="Se enviarán después del texto" value={ids} hasSearch options={options.map(f=>({value:f.id,label:f.filename}))} onChange={files=>onUpdate({files:files.slice(0,40)})} placeholder="Elegir archivos" presentation="adaptive" triggerDisplay="labels"/>}
+    {ids.map((id,i)=><Text key={id} size="sm">{i+1}. {options.find(f=>f.id===id)?.filename||'Revisar archivo'}</Text>)}
+    <Text size="sm" color="secondary">{error||'Hasta 40 archivos por bloque. Se envían en el orden de selección.'}</Text>
+  </VStack>;
+}
+function FlowChecks({info}){
+  const [phoneId,line]=useState(info.numbers[0]?.phoneId);
+  const [body,msg]=useState(''),[adId,ad]=useState(''),[customer,setCustomer]=useState(''),[result,setResult]=useState('');
+  async function check(){
+    try{
+      const r=await info.request('/flow-preview','POST',{phoneId,body,adId,customer});
+      setResult([r.name,r.reason,r.ready?'':'La línea no está lista para automatizar.'].filter(Boolean).join(' · '));
+    }catch(e){setResult(e.message);}
+  }
+  return <VStack gap={3}>
+    <Text size="sm" color="secondary">Simula una entrada nueva sobre las versiones activas, sin enviar mensajes ni hacer asignaciones.</Text>
+    <Selector label="Número de entrada" value={phoneId} onChange={line} options={info.numbers.map(n=>({value:n.phoneId,label:numberLabel(n)}))}/>
+    <TextInput label="Mensaje" value={body} onChange={msg}/>
+    <TextInput label="ID de anuncio (opcional)" value={adId} onChange={ad}/>
+    <TextInput label="Identificador de prueba para A/B" value={customer} onChange={setCustomer}/>
+    <Button label="Ver qué flujo respondería" variant="primary" isDisabled={!phoneId||(!body.trim()&&!adId.trim())} onClick={check}/>
+    <Text role="status">{result}</Text>
+  </VStack>;
+}
+function FlowActions({info,doc,onEdit,onCopy}){
+  const [revisions,setRevisions]=useState([]),[error,setError]=useState('');
+  const [summary,compare]=useState([]);
+  async function diff(){
+    try{
+      const old=await info.request(path+'?revision='+doc.publishedRevision);
+      const changes=[];
+      if(old.graph.name!==doc.graph.name)changes.push('Nombre del flujo');
+      if(old.phoneIds.join()!==doc.phoneIds.join())changes.push('Números de WhatsApp');
+      if(JSON.stringify(old.graph.edges)!==JSON.stringify(doc.graph.edges))changes.push('Conexiones entre bloques');
+      for(const node of doc.graph.nodes){
+        const original=old.graph.nodes.find(item=>item.id===node.id);
+        if(!original||JSON.stringify(original.data)!==JSON.stringify(node.data))changes.push((original?'Modificado · ':'Nuevo · ')+node.data.label);
+      }
+      for(const node of old.graph.nodes)if(!doc.graph.nodes.some(item=>item.id===node.id))changes.push('Retirado · '+node.data.label);
+      compare(changes.length?changes:['Sin cambios de contenido o conexiones.']);
+    }catch(e){setError(e.message);}
+  }
+  const path='/flows/'+doc.id+'/versions';
+  async function history(version){
+    try{
+      if(!version){setRevisions((await info.request(path)).versions);return;}
+      const previous=await info.request(path+'?revision='+version);
+      onEdit({...doc,...previous},'restore');
+    }catch(e){setError(e.message);}
+  }
+  function download(){
+    const href=URL.createObjectURL(new Blob([JSON.stringify(doc.graph,null,2)],{type:'application/json'}));
+    const a=document.createElement('a');a.href=href;a.download='lazo-flujo-v'+doc.revision+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(href),2000);
+  }
+  return <VStack gap={3}>
+    <Button label="Configurar números y activadores" variant="primary" onClick={()=>onEdit(doc,'rules')}/>
+    <Button label="Duplicar como borrador" onClick={()=>onCopy(doc.graph)}/>
+    <Button label="Exportar borrador JSON" onClick={download}/>
+    <Text size="sm" color="secondary">Incluye textos, instrucciones y enlaces privados. Los archivos se referencian por ID. Conserva la copia en un lugar seguro.</Text>
+    {doc.publishedRevision&&doc.publishedRevision!==doc.revision?<Button label={'Comparar v'+doc.publishedRevision+' con v'+doc.revision} onClick={diff}/>:null}
+    {summary.map((item,i)=><Text size="sm" key={i}>{item}</Text>)}
+    <Button label="Historial de versiones" onClick={()=>history()}/>
+    {revisions.length>0&&<Text size="sm">Recupera una versión como borrador. La versión activa sigue funcionando hasta que publiques los cambios.</Text>}
+    {revisions.map(v=><Button key={v.revision} label={'Recuperar v'+v.revision+' · '+new Date(v.created).toLocaleString('es-PE')} variant="ghost" onClick={()=>history(v.revision)}/>)}
+    {error&&<Text>{error}</Text>}
+  </VStack>;
+}
+const numberLabel=n=>[n.alias,n.number||'ID Meta …'+n.phoneId.slice(-6)].filter(Boolean).join(' · ');
+function FlowLibrary({info,flows,loading,busy,onWorkspace,onOpen,onNew,onDemo,status,mode,changeMode,onCopy}){
+  const [query,setQuery]=useState(''),[line,setLine]=useState(''),[folder,setFolder]=useState(''),[country,setCountry]=useState(''),[state,setState]=useState('');
+  const [action,setAction]=useState(null),[selection,select]=useState(null),[error,setError]=useState('');
+  const [metrics,setMetrics]=useState([]),upload=useRef(null);
+  useEffect(()=>{let live=true;if(info)info.request('/flow-metrics').then(r=>{if(live)setMetrics(r.metrics);}).catch(e=>{if(live)setError(e.message);});return()=>{live=false;};},[info]);
+  const rows=flows.map(doc=>({doc,rule:entry(doc.graph),state:doc.active?'Activo':doc.publishedRevision?'Pausado':'Borrador'}));
+  const filters=(key,title)=>[{value:'',label:title},...[...new Set(rows.map(x=>x.rule[key]).filter(Boolean))].sort().map(value=>({value,label:value}))];
+  const visible=rows.filter(({doc,rule,state:status})=>
+    (!folder||rule.folder===folder)&&(!country||rule.country===country)&&(!state||state===status)&&
+    (!line||doc.phoneIds.includes(line)||doc.activePhoneIds.includes(line))&&
+    folded([doc.graph.name,rule.folder,rule.country,...rule.terms,...rule.adIds,rule.experiment,...(doc.live?.terms||[]),...(doc.live?.adIds||[])].join(' ')).includes(folded(query)));
+  async function importFile(event){
+    const file=event.target.files[0];event.target.value='';
+    if(!file)return;
+    try{if(file.size>5000000)throw Error('Archivo demasiado grande.');onCopy(parseDraft(await file.text()),true);}
+    catch(e){setError('No se pudo importar. '+e.message);}
+  }
   return <Layout height="fill" header={<LayoutHeader hasDivider padding={3}>
     <HStack gap={3} hAlign="between" vAlign="center" wrap="wrap">
       <HStack gap={2} vAlign="center"><img src="./marca.svg" alt="LAZO" style={styles.brand}/><Heading level={2}>Flujos</Heading></HStack>
@@ -257,34 +388,69 @@ function FlowLibrary({info,flows,loading,busy,onWorkspace,onOpen,onNew,onDemo,st
         <Button label="Volver al CRM" variant="ghost" href="/app/" /></HStack>
     </HStack>
   </LayoutHeader>}>
-    <LayoutContent padding={4}><VStack gap={4} width="100%" style={{maxWidth:'68rem',marginInline:'auto'}}>
+    <LayoutContent padding={4}><VStack gap={4} width="100%" style={{maxWidth:'86rem',marginInline:'auto'}}>
       {info&&<>
-        <HStack gap={3} wrap="wrap" hAlign="between" vAlign="end">
-          <Selector label="Espacio de trabajo" value={selected?.id} width="min(100%, 23rem)"
-            isDisabled={busy} hasSearch={info.workspaces.length>8} presentation="adaptive"
-            options={info.workspaces.map(space=>({value:space.id,label:space.name}))}
-            onChange={onWorkspace} />
-          <Button label="Nuevo flujo" icon={<Icon icon={Plus} size="sm" />} variant="primary" isDisabled={busy} onClick={onNew}/>
+        <HStack gap={2} wrap="wrap" hAlign="between" vAlign="center">
+          <Selector label="Espacio de trabajo" value={info.identity.company.id} width="min(100%, 20rem)" isDisabled={busy} hasSearch={info.workspaces.length>8} presentation="adaptive"
+            options={info.workspaces.map(space=>({value:space.id,label:space.name}))} onChange={onWorkspace} />
+          <HStack gap={2} wrap="wrap">
+            <input type="file" ref={upload} hidden accept=".json" onChange={importFile}/>
+            <Button label="Importar" variant="ghost" size="sm" isDisabled={busy} onClick={()=>upload.current?.click()}/>
+            <Button label="Probar entrada" size="sm" icon={<Icon icon={Play} size="sm"/>} onClick={()=>setAction('preview')} isDisabled={busy||!info.numbers.length}/>
+            <Button label="Nuevo flujo" icon={<Icon icon={Plus} size="sm"/>} variant="primary" isDisabled={busy} onClick={onNew}/>
+          </HStack>
         </HStack>
         {!info.numbers.length&&<Text color="secondary" size="sm">Vincula WhatsApp desde Conexiones del CRM.</Text>}
-        <HStack gap={3} wrap="wrap">
-          <TextInput label="Buscar un flujo" type="search" value={query} onChange={setQuery} hasClear />
-          {!!info.numbers.length&&<Selector label="Filtrar por número" value={line} onChange={setLine} presentation="adaptive"
-            options={[{value:'all',label:'Todos los números'},...info.numbers.map(n=>({value:n.phoneId,label:numberLabel(n)}))]} />}
+        <HStack gap={2} wrap="wrap" vAlign="end">
+          <TextInput label="Buscar" placeholder="Nombre, frase o anuncio" type="search" size="sm" value={query} onChange={setQuery} hasClear/>
+          <Selector label="Carpeta" size="sm" value={folder} onChange={setFolder} options={filters('folder','Todas las carpetas')} presentation="adaptive"/>
+          <Selector label="País" size="sm" value={country} onChange={setCountry} options={filters('country','Todos los países')} presentation="adaptive"/>
+          <Selector label="Filtrar por número" size="sm" value={line} onChange={setLine} presentation="adaptive"
+            options={[{value:'',label:'Todos los números'},...info.numbers.map(n=>({value:n.phoneId,label:numberLabel(n)}))]} />
         </HStack>
+        <HStack gap={1} wrap="wrap">{['','Activo','Pausado','Borrador'].map(v=><Button key={v} size="sm" variant={state===v?'primary':'ghost'} label={(v||'Todos')+' · '+rows.filter(r=>!v||r.state===v).length} onClick={()=>setState(v)}/>)}</HStack>
         <VStack gap={2} aria-label="Flujos guardados">
-          {visible.map(doc=><HStack key={doc.id} gap={3} padding={3} hAlign="between" vAlign="center" wrap="wrap" style={styles.note}>
-            <VStack gap={1}><Text weight="semibold">{doc.graph.name}</Text>
-              <Text size="sm" color="secondary">{doc.active?'Activo':doc.publishedRevision?'Pausado':'Borrador'} · {doc.graph.nodes.length} bloques</Text>
-              <Text size="sm" color="secondary">{info.numbers.filter(n=>(doc.active?doc.activePhoneIds:doc.phoneIds).includes(n.phoneId)).map(numberLabel).join(' · ')||'Sin números asignados'}</Text></VStack>
-            <Button label={'Editar '+doc.graph.name} size="sm" isDisabled={busy} onClick={()=>onOpen(doc)}/>
-          </HStack>)}
-          {!visible.length&&<Text color="secondary">{flows.length?'No hay flujos con esos filtros.':'Este espacio todavía no tiene flujos guardados.'}</Text>}
+          {visible.map(({doc,rule,state:status})=>{
+            const active=doc.live||rule, ids=doc.active?doc.activePhoneIds:doc.phoneIds;
+            const numbers=info.numbers.filter(n=>ids.includes(n.phoneId));
+            const changes=doc.active&&doc.revision!==doc.publishedRevision;
+            const stats=metrics.filter(m=>m.flow_id===doc.id&&m.phone_id===(line||''));
+            const notes=[rule.folder,rule.country,rule.experiment&&'A/B · '+rule.experiment].filter(Boolean);
+            return <VStack gap={2} paddingInline={4} paddingBlock={3} key={doc.id} style={styles.note}>
+              <HStack gap={3} wrap="wrap" vAlign="center" hAlign="between">
+                <VStack gap={1} style={{flex:'1 1 12rem',minWidth:0,overflowWrap:'anywhere'}}>
+                  <Text weight="semibold">{doc.graph.name}</Text>
+                  <Text size="sm" color="secondary">{notes.join(' · ')||'Sin carpeta'} · {doc.graph.nodes.length} bloques</Text>
+                </VStack>
+                <VStack gap={1} style={{flex:'1 1 13rem',minWidth:0,overflowWrap:'anywhere'}}>
+                  <Text size="sm" weight="semibold">{numbers.length?numberLabel(numbers[0])+(numbers.length>1?' + '+(numbers.length-1):''):'Sin línea asignada'}</Text>
+                  <Text size="sm" color="secondary">{active.terms.length} frases · {active.adIds.length} anuncios{active.fallback?' · Bienvenida':''}</Text>
+                </VStack>
+                <VStack gap={1}>{doc.active?<Pill>{'Activo · v'+doc.publishedRevision}</Pill>:<Text color="secondary" size="sm" weight="semibold">{status}</Text>}
+                  {!ids.length&&<Text size="sm">Falta asignar línea</Text>}
+                  {doc.active&&numbers.some(n=>n.mode==='paused')&&<Text size="sm">Hay líneas en pausa</Text>}
+                  {doc.active&&numbers.length>0&&numbers.every(n=>n.testOnly&&n.mode!=='paused')&&<Text size="sm">Solo pruebas</Text>}
+                  {changes&&<Text size="sm">Borrador v{doc.revision} sin publicar</Text>}</VStack>
+                <HStack gap={1} wrap="wrap">
+                  <Button label="Configurar" size="sm" variant="ghost" isDisabled={busy} onClick={()=>onOpen(doc,'rules')}/>
+                  <Button label="Editar" size="sm" isDisabled={busy} onClick={()=>onOpen(doc)}/>
+                  <IconButton label={'Más opciones de '+doc.graph.name} variant="ghost" icon={<Icon icon={Ellipsis} size="sm"/>} onClick={()=>{select(doc);setAction('doc');}}/>
+                </HStack>
+              </HStack>
+              {stats.map(m=><Text key={m.phone_id} size="sm" color="secondary">{m.phone_id?(info.numbers.find(n=>n.phoneId===m.phone_id)?.alias||'Línea …'+m.phone_id.slice(-4)):'Todas las líneas'} · {m.buyers}/{m.customers} clientes con pago ({(100*m.buyers/Math.max(m.customers,1)).toFixed(1)} %) · {m.finished}/{m.runs} recorridos completos · {m.failed} incidencias</Text>)}
+            </VStack>;
+          })}
+          {!visible.length&&<Text color="secondary">{flows.length?'No hay flujos con esos filtros.':'Crea tu primer flujo con una plantilla de venta o bienvenida.'}</Text>}
         </VStack>
       </>}
       {!info&&!loading&&<Button label="Abrir simulador" onClick={onDemo} />}
-      <Text size="sm" color="secondary" role="status">{loading?'Cargando tus flujos…':status}</Text>
+      <Text size="sm" color="secondary" role="status">{loading?'Cargando tus flujos…':error||status}</Text>
     </VStack></LayoutContent>
+    {info&&<Drawer label="Herramientas de flujos" isOpen={!!action} onOpenChange={open=>!open&&setAction(null)} width="25rem">
+      <Layout height="fill" header={<LayoutHeader padding={3}><DrawerHeader title={action==='preview'?'Probar entrada':selection?.graph.name||'Opciones'} onOpenChange={()=>setAction(null)}/></LayoutHeader>}>
+        <LayoutContent padding={3}>{action==='preview'?<FlowChecks info={info}/>:selection&&<FlowActions doc={selection} info={info} onCopy={onCopy} onEdit={onOpen}/>}</LayoutContent>
+      </Layout>
+    </Drawer>}
   </Layout>;
 }
 
@@ -316,6 +482,14 @@ function Editor() {
   const [still, setStill] = useState(false);
   const motion = !(still || prefersReduced);
   const api = useReactFlow();
+  const viewportKey=serverDoc?.id?'lazo:view:'+serverDoc.id+':'+(mobile?'mobile':'desktop'):null;
+  const remembered=useMemo(()=>{
+    try{
+      if(!viewportKey)return;
+      const pos=JSON.parse(localStorage.getItem(viewportKey)||'null');
+      if(pos&&Number.isFinite(pos.x)&&Number.isFinite(pos.y)&&pos.zoom>=.12&&pos.zoom<=1.6)return pos;
+    }catch{}
+  },[viewportKey]);
   const flow = useMemo(() => ({ version: 1, name, nodes, edges }), [name, nodes, edges]);
   const issues = useMemo(() => validateFlow(flow), [flow]);
   const selected = nodes.find(node => node.id === selectedId);
@@ -358,8 +532,14 @@ function Editor() {
   async function activation(action) {
     if(!serverInfo||!serverDoc||serverBusy)return;
     if(action==='activate'&&dirty)return setStatus('Guarda los cambios antes de activar la nueva versión.');
+    if(action==='activate'&&nodes.some(n=>n.data.kind==='plan')){
+      const plans=nodes.filter(n=>n.data.kind==='plan').map(n=>n.data.value+' · '+n.data.sale.currency+' '+n.data.sale.price);
+      const lines=serverInfo.numbers.filter(n=>phoneIds.includes(n.phoneId)).map(numberLabel);
+      if(!window.confirm(['Revisa el país, las líneas, la cuenta de cobro y los enlaces antes de activar.',...lines,...plans,'¿Confirmas estos datos?'].join('\n')))return;
+    }
+    if(action==='pause'&&!window.confirm('Pausar cancelará recorridos abiertos y seguimientos de este flujo. ¿Continuar?'))return;
     setServerBusy(true);
-    try{const result=await serverInfo.request('/flows/'+serverDoc.id+'/'+action,'POST',{revision:serverDoc.revision});setServerDoc(result);setSavedFlows(current=>[result,...current.filter(item=>item.id!==result.id)]);setStatus(action==='pause'?'Flujo pausado. No iniciará nuevas ejecuciones.':'Flujo activo para los nuevos mensajes de los números de prueba seleccionados.');}catch(error){serverFailure(error);}finally{setServerBusy(false);}
+    try{const result=await serverInfo.request('/flows/'+serverDoc.id+'/'+action,'POST',{revision:serverDoc.revision});setServerDoc(result);setSavedFlows(current=>[result,...current.filter(item=>item.id!==result.id)]);setStatus(action==='pause'?'Flujo pausado. No iniciará nuevas ejecuciones.':'Flujo activo para los nuevos mensajes de los números seleccionados.');}catch(error){serverFailure(error);}finally{setServerBusy(false);}
   }
   async function openSaved() {
     if(dirty){setStatus('Guarda los cambios actuales antes de volver a tus flujos.');return;}
@@ -405,7 +585,7 @@ function Editor() {
   const renderedNodes = useMemo(() => nodes.map(node => ({ ...node, selected: node.id === selectedId, data: { ...node.data, assigneeLabel:serverInfo?.members.find(member=>member.id===node.data.value)?.name, running: path.some(step => step.id === node.id),stopped:node.id===stoppedAt } })), [nodes, selectedId, path,stoppedAt,serverInfo]);
   const renderedEdges = useMemo(() => { const visited = new Set(traversedEdgeIds(path, edges)); return edges.map(edge => ({ ...edge, type:'insertable', data:{insert:openInsert}, animated: motion&&visited.has(edge.id), markerEnd: { type: MarkerType.ArrowClosed }, style: { stroke: visited.has(edge.id) ? 'var(--lazo-mint)' : 'var(--color-border-emphasized)',strokeWidth:visited.has(edge.id)?3:2 } })); }, [edges, motion, path,openInsert]);
   const palette = <Palette onAdd={add} count={nodes.length} />;
-  const inspector = <Inspector node={selected} onUpdate={update} onDuplicate={duplicate} onDelete={remove} members={serverInfo?.members} offers={serverInfo?.offers} thirdButtonConnected={edges.some(edge => edge.source === selectedId && edge.sourceHandle === 'option-3')} />;
+  const inspector = <Inspector info={serverInfo} node={selected} onUpdate={update} onDuplicate={duplicate} onDelete={remove} members={serverInfo?.members} offers={serverInfo?.offers} thirdButtonConnected={edges.some(edge => edge.source === selectedId && edge.sourceHandle === 'option-3')} />;
   const selectNode = (_, node) => setSelectedId(node.id);
   const editNode = (_, node) => { setSelectedId(node.id); setPanel('inspector'); };
   const markSimulation=(steps,stopped)=>{
@@ -429,13 +609,23 @@ function Editor() {
     <VStack gap={3}><DrawerHeader title="Nuevo flujo" subtitle={serverInfo?.identity.company.name} onOpenChange={()=>setPanel('')} />
       <Button label="Bienvenida con botones" onClick={()=>newServerFlow()} />
       <Button label="Venta con pago anticipado" onClick={()=>newServerFlow(digitalSaleFlow())} />
-      <Button label="Venta contra entrega digital" onClick={()=>newServerFlow(digitalSaleFlow('postpaid'))} />
+      <Button label="Entrega con aporte voluntario" onClick={()=>newServerFlow(digitalSaleFlow('gift'))} />
+      <Button label="Venta contra entrega digital"  onClick={()=>newServerFlow(digitalSaleFlow('postpaid'))} />
     </VStack>
   </Drawer>;
   if(library)return <Theme theme={lazoTheme} mode={mode}><VStack style={styles.app} gap={0}>
     <FlowLibrary key={serverInfo?.identity.company.id} info={serverInfo} flows={savedFlows} loading={serverLoading} busy={serverBusy}
       onWorkspace={switchWorkspace} onNew={()=>setPanel('templates')} onDemo={()=>setLibrary(false)}
-      onOpen={doc=>{showDocument(doc);setLibrary(false);setStatus('');}} status={status} mode={mode} changeMode={changeMode}/>
+      onCopy={(graph,imported=false)=>{
+        const copy=parseDraft(JSON.stringify(graph));copy.name=('Copia · '+copy.name).slice(0,100);
+        if(imported)for(const n of copy.nodes){delete n.data.files;if(['assign','handoff'].includes(n.data.kind))n.data.value='';}
+        newServerFlow(copy);setPhoneIds([]);setStatus('Copia sin líneas. Revisa materiales, cuentas de cobro, precios y asesores antes de activar.');
+      }}
+      onOpen={(doc,action)=>{
+        showDocument(doc);setLibrary(false);setStatus('');
+        if(action==='rules'){setSelectedId(doc.graph.nodes.find(n=>n.data.kind==='trigger')?.id);setPanel('rules');}
+        if(action==='restore'){setDirty(true);setStatus('Versión recuperada. Guarda para conservarla como un nuevo borrador.');}
+      }} status={status} mode={mode} changeMode={changeMode}/>
     {templates}
   </VStack></Theme>;
   return <Theme theme={lazoTheme} mode={mode}><VStack style={styles.app} gap={0}>
@@ -457,6 +647,7 @@ function Editor() {
             </HStack>
           </HStack>
           {serverInfo&&<HStack gap={2} wrap="wrap" vAlign="center">
+            <Button label="Activadores y líneas" size="sm" variant="secondary" onClick={()=>setPanel('rules')}/>
             <Button label="Nuevo flujo" size="sm" onClick={()=>setPanel('templates')} isDisabled={serverBusy||dirty} />
             <Button label="Activar versión guardada" size="sm" onClick={()=>activation('activate')} isDisabled={serverBusy||!serverDoc||dirty||!serverDoc.phoneIds.length||serverDoc.phoneIds.some(id=>!serverInfo.numbers.find(n=>n.phoneId===id)?.canActivate)||(serverDoc.active&&serverDoc.publishedRevision===serverDoc.revision)} />
             {serverDoc?.active&&<Button label="Pausar flujo" size="sm" onClick={()=>activation('pause')} isDisabled={serverBusy} />}
@@ -465,7 +656,7 @@ function Editor() {
               value={phoneIds} onChange={ids=>{setPhoneIds(ids);mutate();}} isDisabled={serverBusy||!serverInfo.numbers.length}
               hasSearch={serverInfo.numbers.length>8} placeholder="Asignar números" triggerDisplay="labels"
               options={serverInfo.numbers.map(n=>({value:n.phoneId,label:numberLabel(n)}))} />
-            <Text size="sm" color="secondary">{serverInfo.identity.company.name}</Text>
+            <Text size="sm" color="secondary">{!phoneIds.length?'Asigna al menos una línea':phoneIds.some(id=>!serverInfo.numbers.find(n=>n.phoneId===id)?.canActivate)?'Revisa el modo y la verificación en Conexiones':serverInfo.identity.company.name}</Text>
           </HStack>}
         </VStack>
       </LayoutHeader>} footer={<LayoutFooter hasDivider padding={2}>
@@ -475,7 +666,8 @@ function Editor() {
         </HStack>
       </LayoutFooter>}>
           <LayoutContent padding={0} isScrollable={false}><VStack style={styles.canvas} gap={0}>
-            <ReactFlow nodes={renderedNodes} edges={renderedEdges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} style={{ background: 'transparent' }} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={onConnect} isValidConnection={connection => !connectionProblem(connection, nodes, edges)} onNodeClick={selectNode} onNodeDoubleClick={editNode} onPaneClick={() => setSelectedId(null)} fitView fitViewOptions={{padding:'12%',maxZoom:.94}} nodeExtent={[[-10000, -10000], [10000, 10000]]} multiSelectionKeyCode={null} minZoom={.12} maxZoom={1.6} forceColorMode={mode} deleteKeyCode={['Backspace', 'Delete']} onNodesDelete={deleted => { if (deleted.some(node => node.id === selectedId)) setSelectedId(null); }} proOptions={{ hideAttribution: true }} ariaLabelConfig={{ 'controls.zoomIn.ariaLabel': 'Acercar el lienzo', 'controls.zoomOut.ariaLabel': 'Alejar el lienzo', 'controls.fitView.ariaLabel': 'Ajustar todo el flujo', 'controls.interactive.ariaLabel': 'Bloquear o desbloquear el lienzo', 'minimap.ariaLabel': 'Mapa del flujo' }}>
+            <ReactFlow nodes={renderedNodes} edges={renderedEdges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} style={{ background: 'transparent' }} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={onConnect} isValidConnection={connection => !connectionProblem(connection, nodes, edges)} onNodeClick={selectNode} onNodeDoubleClick={editNode} onPaneClick={() => setSelectedId(null)} defaultViewport={remembered} fitView={!remembered}
+              onMoveEnd={(_,pos)=>{try{if(viewportKey)localStorage.setItem(viewportKey,JSON.stringify(pos));}catch{}}} fitViewOptions={{padding:'8%',minZoom:mobile?.72:.84,maxZoom:1,nodes:nodes.slice(0,mobile?1:4)}} nodeExtent={[[-10000, -10000], [10000, 10000]]} multiSelectionKeyCode={null} minZoom={.12} maxZoom={1.6} forceColorMode={mode} deleteKeyCode={['Backspace', 'Delete']} onNodesDelete={deleted => { if (deleted.some(node => node.id === selectedId)) setSelectedId(null); }} proOptions={{ hideAttribution: true }} ariaLabelConfig={{ 'controls.zoomIn.ariaLabel': 'Acercar el lienzo', 'controls.zoomOut.ariaLabel': 'Alejar el lienzo', 'controls.fitView.ariaLabel': 'Ajustar todo el flujo', 'controls.interactive.ariaLabel': 'Bloquear o desbloquear el lienzo', 'minimap.ariaLabel': 'Mapa del flujo' }}>
               <Background variant={BackgroundVariant.Dots} gap={22} size={1} color="var(--lazo-dot)" style={{ background: 'transparent' }} />
               <Controls showInteractive={false} position="bottom-left" />
               {!mobile && <MiniMap nodeColor={node => COLORS[node.data.kind]} nodeStrokeColor="var(--color-border)" pannable zoomable position="bottom-right" style={{ width: '9rem', height: '5.5rem', border: stroke, borderRadius: 'var(--radius-element)', overflow: 'hidden' }} />}
@@ -488,6 +680,20 @@ function Editor() {
           </VStack></LayoutContent>
       </Layout>
     {templates}
+    <Drawer isOpen={panel==='rules'} onOpenChange={open=>!open&&setPanel('')} label="Activadores y líneas" width="26rem">
+      <Layout height="fill" header={<LayoutHeader padding={3}><DrawerHeader title="Activadores y líneas" onOpenChange={()=>setPanel('')}/></LayoutHeader>} footer={<LayoutFooter padding={3}><Button variant="primary" label="Guardar borrador" isDisabled={serverBusy} onClick={()=>{setPanel('');saveServer();}}/></LayoutFooter>}>
+        <LayoutContent padding={3}><VStack gap={3}>
+          <TextInput label="Nombre del flujo" value={name} onChange={v=>{setName(v.slice(0,100));mutate();}}/>
+          {serverInfo&&<MultiSelector label="Líneas de WhatsApp" value={phoneIds} hasSearch options={serverInfo.numbers.map(n=>({value:n.phoneId,label:numberLabel(n)+(n.mode==='paused'?' · Pausada':n.testOnly?' · Prueba':n.mode==='live'?' · Comercial':' · Manual')}))} onChange={ids=>{setPhoneIds(ids);mutate();}} presentation="adaptive" triggerDisplay="labels" placeholder="Elegir números"/>}
+          {nodes.some(n=>n.data.kind==='plan')&&<VStack gap={1} style={styles.note} padding={3}>
+            <Text size="sm" weight="semibold">Precios de esta versión</Text>
+            {nodes.filter(n=>n.data.kind==='plan').map(n=><Text key={n.id} size="sm">{n.data.value||'Sin plan'} · {n.data.sale.currency} {n.data.sale.price||'Sin importe'}</Text>)}
+            <Text size="sm" color="secondary">Ajusta la moneda, el importe y el acceso en cada bloque de plan.</Text>
+          </VStack>}
+          {nodes.find(n=>n.data.kind==='trigger')?<ActivationFields data={nodes.find(n=>n.data.kind==='trigger').data} onUpdate={patch=>{setNodes(previous=>previous.map(n=>n.data.kind==='trigger'?{...n,data:{...n.data,...patch}}:n));mutate();}}/>:<Text>Añade un bloque de Inicio.</Text>}
+        </VStack></LayoutContent>
+      </Layout>
+    </Drawer>
     <Drawer isOpen={panel==='insert'} onOpenChange={open=>!open&&setPanel('')} label="Insertar bloque" side="start" width="20rem">
       <Layout height="fill" header={<LayoutHeader padding={3}><DrawerHeader title="Insertar en la conexión" onOpenChange={()=>setPanel('')} /></LayoutHeader>}>
         <LayoutContent padding={3}><Palette onAdd={add} count={nodes.length} inserting /></LayoutContent>

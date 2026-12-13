@@ -80,6 +80,8 @@ export function renderSales(root,data,filters,{onFilter,onChat,onPipeline,onNewC
       <div class="sales-filters">
         <label>Período<select data-filter="days">${options([['7','Últimos 7 días'],['30','Últimos 30 días'],['90','Últimos 90 días'],['all','Todo el historial']],filters.days)}</select></label>
         <label>Moneda<select data-filter="currency">${options([['','Todas las monedas'],['PEN','PEN · Soles'],['USD','USD · Dólares'],['EUR','EUR · Euros']],filters.currency)}</select></label>
+        <label>Línea<select data-filter="phoneId">${options([['','Todos los números'],...(data.lines||[])],filters.phoneId)}</select></label>
+        <label>Producto<select data-filter="product">${options([['','Todos los productos'],...(data.products||[]).map(p=>[p,p])],filters.product)}</select></label>
         <label>País estimado<select data-filter="country">${options([['','Todos los países'],...countryOptions],filters.country)}</select></label>
       </div>
       <div class="sales-actions">${onCatalog?'<button type="button" class="secondary" id="sales-catalog-open">Catálogo</button>':''}<button type="button" class="secondary" id="sales-pipeline">Ver embudo</button><button type="button" class="send" id="sales-new-contact">Nuevo contacto</button></div>
@@ -122,9 +124,9 @@ export function renderSales(root,data,filters,{onFilter,onChat,onPipeline,onNewC
         <thead><tr><th>Cliente</th><th>Plan</th><th>País estimado</th><th>Importe</th><th>Pago</th><th>Acceso</th><th>Fecha</th></tr></thead>
         <tbody>${data.recent.map(row=>`<tr>
           <td><button type="button" class="open-chat" data-sales-contact="${esc(row.contact_id)}" data-sales-order="${esc(row.id)}">${esc(row.contact)}</button></td>
-          <td>${esc(row.plan)}</td><td>${esc(row.countryName)}</td><td>${amount(row.cents,row.currency)}</td>
-          <td>${row.confirmed_at?'Confirmado':row.has_proof?'Por verificar':row.charged?'Pendiente':'Sin cobrar'}</td>
-          <td>${({failed:'Falló',unknown:'Sin confirmar',queued:'En cola'})[row.delivery_status]||(row.access_sent?'Enviado':'Pendiente')}</td><td>${date.format(row.created)}</td>
+          <td>${esc(row.product)} · ${esc(row.plan)}</td><td>${esc(row.countryName)}</td><td>${amount(row.cents,row.currency)}</td>
+          <td>${row.confirmed_at?'Confirmado':row.has_proof?'Por verificar':row.mode==='gift'?'Voluntario':row.charged?'Pendiente':'Sin cobrar'}</td>
+          <td>${row.file_issues?row.file_issues+' archivo(s) por revisar':({accepted:'Aceptado por Meta',sent:'Enviado',delivered:'Entregado',read:'Leído',failed:'Falló',unknown:'Sin confirmar',queued:'En cola'})[row.delivery_status]||(row.access_sent?'Enviado':'Pendiente')}</td><td>${date.format(row.created)}</td>
         </tr>`).join('')}</tbody></table></div>`:'<p class="sales-muted">Los pedidos de tus flujos de venta aparecerán aquí.</p>'}
     </section>
     </div>`;

@@ -1,5 +1,14 @@
 # Coordinación Codex y Claude
 
+### Operación con varios flujos y líneas (12 de diciembre de 2026)
+
+- Codex, rama codex/ventas-multiflujo. Cambios en app-crm/src, app-crm/public, app-crm/test y laboratorio-flujos. El modo de cada número se conserva hasta que el propietario lo cambia en Conexiones. No se trasladan conexiones ni se activan flujos al publicar.
+- El enrutamiento distingue anuncio, frase y bienvenida. Si coinciden varios flujos, ordena por prioridad y longitud de frase. Un empate sin grupo A/B se detiene para revisión. El reparto A/B es persistente por cliente, grupo y empresa. Las publicaciones mantienen la versión de las compras en curso. Pausar un flujo o cambiar de modo cancela los recorridos de ese ámbito.
+- Se amplían las opciones de entrega, los filtros, la revisión de abonos y las ventas con mejora de plan. Una lectura de IA no confirma un ingreso. Solo se reintentan manualmente archivos pendientes o fallidos. Una respuesta incierta de Meta exige revisión.
+- Pruebas con API local y transporte simulado, dos líneas, dos productos, baja entre líneas, variantes 33/33/34, actualización durante compra, segundo abono y reintento de archivo. Interfaz revisada con datos ficticios. Falta el piloto con tráfico autorizado. La coexistencia con la app móvil sigue fuera de este despliegue.
+- Publicación verificada de 02e7345e578a. Se ejecutaron 106 pruebas locales con éxito y se omitió la prueba de enlaces simbólicos exclusiva de Unix. En Linux pasaron las 96 del servidor, incluida esa prueba. La migración se validó dos veces sobre una copia aislada, con controles de integridad y claves foráneas. Respaldo previo y servicio correctos. Los archivos JS y CSS públicos coinciden con la compilación.
+- En el navegador de prueba se guardó y volvió a abrir un borrador v2 conservando la v1 activa. La simulación eligió el producto esperado por frase. Acceso público al CRM y a Flujos comprobado sin credenciales ni envíos.
+
 ### Varios números en un espacio (23 de noviembre de 2026)
 
 - Codex, rama codex/whatsapp-multinumero. Reserva de conexiones Cloud API, enrutamiento y filtro de bandeja, bindings del editor y migración de SQLite. Las conversaciones anteriores conservan su número y los flujos activos conservan su asignación. El nuevo selector guarda la asignación en el borrador y la aplica al activar.

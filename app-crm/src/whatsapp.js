@@ -19,11 +19,16 @@ export function whatsapp(store, config, fetchImpl = fetch, onIncoming = () => {}
     const row=phoneId
       ?store.get('SELECT * FROM connections WHERE company_id=? AND phone_id=?',company,phoneId)
       :store.get('SELECT * FROM connections WHERE company_id=? ORDER BY rowid LIMIT 1',company);
-    return row ? { ...row, ...secrets.open(row.config, company) } : null;
+    if(!row)return null;
+    const options=store.get('SELECT * FROM line_settings WHERE company_id=? AND phone_id=?',company,row.phone_id);
+    const c={...row,...secrets.open(row.config,company),alias:options?.alias||'',mode:options?.mode||'default',quality:options?.quality||'',qualityAt:options?.checked};
+    c.testRecipient=c.mode==='default'?c.testRecipient:'';
+    c.ready=Boolean(c.mode!=='paused'&&(c.testRecipient||c.mode==='live')&&c.appSecret&&c.verified);
+    return c;
   }
   function safe(company,phoneId) {
     const c=credentials(company,phoneId);
-    return c ? { configured:true, number:c.display_number, phoneId:c.phone_id, wabaId:c.waba_id, graphVersion:c.graphVersion,
+    return c ? { configured:true, alias:c.alias,mode:c.mode,canTest:Boolean(secrets.open(c.config,company).testRecipient), number:c.display_number, phoneId:c.phone_id, wabaId:c.waba_id, graphVersion:c.graphVersion,
       checkedAt:c.checked, webhookAt:c.webhook_at, webhookVerified:Boolean(c.verified),
       hasAppSecret:Boolean(c.appSecret), testOnly:Boolean(c.testRecipient),
       callbackUrl:`${config.origin}/webhooks/whatsapp`, verifyToken:c.verifyToken } : {configured:false};
@@ -49,7 +54,7 @@ export function whatsapp(store, config, fetchImpl = fetch, onIncoming = () => {}
   async function flowNumber(company,phoneId) {
     const connection=credentials(company,phoneId);
     if(!connection)return {number:null,canActivate:false};
-    const canActivate=Boolean(connection.testRecipient&&connection.appSecret&&connection.verified);
+    const canActivate=connection.ready;
     if(connection.display_number)return {number:connection.display_number,canActivate};
     const cached=flowNumbers.get(connection.phone_id);
     if(cached?.phoneId===connection.phone_id&&cached.until>now())return {number:cached.number,canActivate};
@@ -82,7 +87,9 @@ export function whatsapp(store, config, fetchImpl = fetch, onIncoming = () => {}
     return store.numbers(company).map(row=>{
       const c=credentials(company,row.phone_id);
       return {phoneId:row.phone_id,number:row.display_number||flowNumbers.get(row.phone_id)?.number||null,
-        canActivate:Boolean(c.testRecipient&&c.appSecret&&c.verified)};
+        alias:c.alias,mode:c.mode,testOnly:!!c.testRecipient,verified:!!c.verified,webhookAt:c.webhook_at,quality:c.quality,qualityAt:c.qualityAt,
+        activeFlows:store.get('SELECT COUNT(*) n FROM flows f JOIN json_each(f.published_numbers) n WHERE f.company_id=? AND f.active=1 AND n.value=?',company,row.phone_id).n,
+        canActivate:c.ready};
     });
   }
   async function connect(company,data,actor,ensureCurrent=()=>{},verifiedProvider=false) {
@@ -90,7 +97,7 @@ export function whatsapp(store, config, fetchImpl = fetch, onIncoming = () => {}
     const c={ accessToken:text(data.accessToken||old?.accessToken||'',4096,true),appSecret:text(data.appSecret||old?.appSecret||'',256),
       phoneId:text(data.phoneId||old?.phone_id||'',50,true),wabaId:text(data.wabaId||old?.waba_id||'',50,true),
       graphVersion:text(data.graphVersion||old?.graphVersion||'',12,true),verifyToken:old?.verifyToken||token(),
-      testRecipient:old?.testRecipient??config.testRecipient??'' };
+      testRecipient:(old?secrets.open(old.config,company).testRecipient:null)??config.testRecipient??'' };
     requireThat(/^\d+$/.test(c.phoneId)&&/^\d+$/.test(c.wabaId)&&/^v\d+\.\d+$/.test(c.graphVersion),'Revisa los identificadores y la versión de la API.');
     requireThat(!old||old.waba_id===c.wabaId,'La cuenta de Meta de este número no coincide.',409);
     requireThat(!store.get('SELECT 1 FROM connections WHERE phone_id=? AND company_id<>?',c.phoneId,company),'Ese número ya está conectado a otra empresa.',409);
@@ -110,6 +117,37 @@ export function whatsapp(store, config, fetchImpl = fetch, onIncoming = () => {}
     });
     return safe(company,c.phoneId);
   }
+  function setLine(company,data,actor) {
+    const {phoneId,mode,alias}=data;
+    requireThat(typeof phoneId==='string'&&/^\d+$/.test(phoneId)&&['default','live','paused'].includes(mode)&&typeof alias==='string'&&alias.length<=50,'Revisa la línea y el alias.');
+    const c=credentials(company,phoneId);
+    requireThat(c,'Línea no encontrada.',404);
+    requireThat(c.mode===data.previous,'La línea ha cambiado. Actualiza la pantalla.',409);
+    if(mode==='live'&&c.mode!=='live'){
+      requireThat(c.appSecret&&c.verified&&c.checked,'Primero verifica la conexión y el webhook.',409);
+      requireThat(data.confirmLive===true,'Confirma que la línea podrá atender a clientes.');
+    }
+    if(mode==='default'&&c.mode!=='default')requireThat(secrets.open(c.config,company).testRecipient,'No hay un destinatario de prueba guardado.');
+    store.tx(()=>{
+      store.run(`INSERT INTO line_settings(company_id,phone_id,alias,mode) VALUES(?,?,?,?)
+        ON CONFLICT(company_id,phone_id) DO UPDATE SET alias=excluded.alias,mode=excluded.mode`,company,phoneId,alias.trim(),mode);
+      if(mode!==c.mode)store.run(`UPDATE flow_runs SET state='cancelled',reason='Cambio de modo de la línea',updated=?
+        WHERE company_id=? AND contact_id IN (SELECT id FROM contacts WHERE phone_id=? AND company_id=?)
+        AND state IN ('scheduled','pending','running','delayed','agent_wait','payment_wait','waiting')`,now(),company,phoneId,company);
+      store.audit(company,actor,'whatsapp.line-'+mode);
+    });
+    return {ok:true};
+  }
+  async function checkQuality(company,phoneId,ensure){
+    requireThat(typeof phoneId==='string'&&/^\d+$/.test(phoneId),'Elige un número.');
+    const c=credentials(company,phoneId);requireThat(c,'Línea no encontrada.',404);
+    const result=await graph(c,c.phone_id+'?fields=id,quality_rating');
+    ensure();
+    requireThat(result.id===phoneId&&c.config===credentials(company,phoneId)?.config,'Cambió la conexión.',409);
+    const quality=['GREEN','YELLOW','RED'].includes(result.quality_rating)?result.quality_rating:'UNKNOWN';
+    store.run('INSERT INTO line_settings(company_id,phone_id,quality,checked) VALUES(?,?,?,?) ON CONFLICT(company_id,phone_id) DO UPDATE SET quality=excluded.quality,checked=excluded.checked',company,phoneId,quality,now());
+    return {quality};
+  }
   async function templates(company,phoneId) {
     const c=credentials(company,phoneId);requireThat(c,'Conecta WhatsApp en Ajustes.',409);
     const result=await graph(c,`${c.waba_id}/message_templates?fields=name,language,status,components&limit=100`);
@@ -120,6 +158,7 @@ export function whatsapp(store, config, fetchImpl = fetch, onIncoming = () => {}
     const contact=store.contact(company,contactId);
     const c=credentials(company,contact.phone_id);
     requireThat(c&&(contact.phone_id||store.numbers(company).length===1),'Elige el número de esta conversación.',409);
+    requireThat(c.mode!=='paused'&&(!flow||!contact.automation_paused),'Esta línea o su automatización está pausada.',409);
     requireThat(!c.testRecipient||contact.phone===c.testRecipient,'Solo se puede enviar al destinatario de prueba autorizado.',403);
     requireThat(typeof data.clientId==='string'&&/^[a-zA-Z\d-]{12,80}$/.test(data.clientId),'Identificador de envío no válido.');
     const old=store.get('SELECT * FROM messages WHERE company_id=? AND client_id=?',company,data.clientId);
@@ -133,6 +172,12 @@ export function whatsapp(store, config, fetchImpl = fetch, onIncoming = () => {}
       requireThat(contact.last_inbound>now()-24*60*60*1000,'Espera un mensaje del contacto para enviar botones.');
       body=text(data.text,1024,true);
       payload={type,interactive:{type:'button',body:{text:body},action:{buttons:data.buttons.map(reply=>({type:'reply',reply}))}}};
+    } else if(flow&&type==='asset'){
+      requireThat(contact.last_inbound>now()-24*60*60*1000,'La ventana para entregar archivos ha vencido.');
+      const asset=store.get('SELECT a.id,a.filename,a.mime FROM media_assets a JOIN flow_files f ON f.id=a.id AND f.company_id=a.company_id WHERE a.company_id=? AND a.id=? AND a.state=?',company,data.assetId,'ready');
+      requireThat(asset,'Archivo no disponible.',409);
+      type=asset.mime==='application/pdf'?'document':asset.mime==='audio/ogg'?'audio':'image';
+      body=asset.filename;attachment=asset.id;
     } else if(type==='image'||type==='document') {
       requireThat(contact.last_inbound>now()-24*60*60*1000,'Para enviar un archivo, espera un mensaje del contacto o usa una plantilla aprobada.');
       requireThat(data.file&&((type==='image'&&data.file.mime?.startsWith('image/'))||(type==='document'&&data.file.mime==='application/pdf')),'Archivo no válido.');
@@ -156,13 +201,16 @@ export function whatsapp(store, config, fetchImpl = fetch, onIncoming = () => {}
     store.run("INSERT INTO messages(id,company_id,contact_id,direction,body,type,status,client_id,created,updated) VALUES(?,?,?,'out',?,?,'queued',?,?,?)",id,company,contactId,body,type,data.clientId,time,time);
     let sending=false;
     try {
-      if(type==='image'||type==='document') {
-        attachment=media.saveUpload(company,data.file);
+      if(attachment||type==='image'||type==='document') {
+        attachment=attachment||media.saveUpload(company,data.file);
         store.run('UPDATE messages SET attachment_id=? WHERE company_id=? AND id=?',attachment,company,id);
         const uploaded=await media.upload(company,attachment,c);
-        payload={type,[type]:{id:uploaded.id,...(body?{caption:body}:{}),...(type==='document'?{filename:uploaded.filename}:{})}};
+        payload={type,[type]:{id:uploaded.id,...(body&&data.type!=='asset'?{caption:body}:{}),...(type==='document'?{filename:uploaded.filename}:{})}};
         if(!body)store.run('UPDATE messages SET body=? WHERE company_id=? AND id=?',type==='image'?'Imagen':uploaded.filename,company,id);
       }
+      const currentLine=credentials(company,contact.phone_id);
+      requireThat(currentLine&&currentLine.mode===c.mode&&currentLine.config===c.config,'Cambió la línea. Revisa el envío antes de continuar.',409);
+      if(flow)requireThat(!store.contact(company,contactId).automation_paused,'La automatización fue pausada.',409);
       sending=true;
       const result=await graph(c,`${c.phone_id}/messages`,'POST',{messaging_product:'whatsapp',recipient_type:'individual',to:contact.phone,...payload});
       const waId=result.messages?.[0]?.id;
@@ -213,7 +261,7 @@ export function whatsapp(store, config, fetchImpl = fetch, onIncoming = () => {}
           const messageId=randomUUID();
           store.run("INSERT INTO messages(id,company_id,contact_id,direction,body,type,status,wa_id,created,updated,attachment_id) VALUES(?,?,?,'in',?,?,'received',?,?,?,?)",messageId,c.company_id,contact.id,body,msg.type||'other',msg.id,created,now(),attachment);
           store.run('UPDATE contacts SET unread=unread+1,resolved=0,last_inbound=MAX(last_inbound,?),updated=MAX(updated,?) WHERE id=? AND company_id=?',created,created,contact.id,c.company_id);
-          onIncoming({id:messageId,company_id:c.company_id,contact_id:contact.id,phone_id:c.phone_id,body,type:msg.type||'other',created,buttonId:reply?.id,contextId:msg.context?.id,attachmentId:attachment});
+          onIncoming({id:messageId,company_id:c.company_id,contact_id:contact.id,phone_id:c.phone_id,body,type:msg.type||'other',created,adId:msg.referral?.source_type==='ad'&&/^\d{1,40}$/.test(msg.referral?.source_id||'')?String(msg.referral.source_id):'',buttonId:reply?.id,contextId:msg.context?.id,attachmentId:attachment});
         }
         for(const status of value.statuses||[]) {
           if(!['sent','delivered','read','failed'].includes(status.status)||typeof status.id!=='string')continue;
@@ -239,5 +287,5 @@ export function whatsapp(store, config, fetchImpl = fetch, onIncoming = () => {}
     await subscribeAccount(c);
     store.audit(company,actor,'whatsapp.subscribed');return {ok:true};
   }
-  return {credentials,safe,numbers,connect,send,templates,verify,receive,subscribe,saveRaw,media,providerWebhookReady,flowNumber};
+  return {setLine,checkQuality,credentials,safe,numbers,connect,send,templates,verify,receive,subscribe,saveRaw,media,providerWebhookReady,flowNumber};
 }

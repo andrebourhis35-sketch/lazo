@@ -21,6 +21,7 @@ function fixture() {
   const context=vm.createContext({crypto:{randomUUID},current:()=>true,sceneCurrent:()=>true,c:{id:'A'},sendingKey:'1:A',
     drafts,fileDrafts,sendKeys,sendsInFlight,templates:[],messages:[],$:id=>nodes[id],notice(){},showFile(){},statusNames:{accepted:'Accepted'},renderMessages(){},
     api:async(path,options={})=>options.method==='POST'?pending:{messages:[]}});
+  vm.runInContext(source.slice(source.indexOf('function updateThread('),source.indexOf('const conversationNumber=')),context);
   vm.runInContext(sync,context);
   return {handle:vm.runInContext('('+callback+')',context),resolveSend,submit,form,nodes,drafts,fileDrafts,sendKeys,sendsInFlight,synchronize:()=>vm.runInContext('syncComposer()',context)};
 }
