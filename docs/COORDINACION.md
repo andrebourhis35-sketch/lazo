@@ -6,6 +6,8 @@
 - El enrutamiento distingue anuncio, frase y bienvenida. Si coinciden varios flujos, ordena por prioridad y longitud de frase. Un empate sin grupo A/B se detiene para revisión. El reparto A/B es persistente por cliente, grupo y empresa. Las publicaciones mantienen la versión de las compras en curso. Pausar un flujo o cambiar de modo cancela los recorridos de ese ámbito.
 - Se amplían las opciones de entrega, los filtros, la revisión de abonos y las ventas con mejora de plan. Una lectura de IA no confirma un ingreso. Solo se reintentan manualmente archivos pendientes o fallidos. Una respuesta incierta de Meta exige revisión.
 - Pruebas con API local y transporte simulado, dos líneas, dos productos, baja entre líneas, variantes 33/33/34, actualización durante compra, segundo abono y reintento de archivo. Interfaz revisada con datos ficticios. Falta el piloto con tráfico autorizado. La coexistencia con la app móvil sigue fuera de este despliegue.
+- Publicación verificada de 02e7345e578a. Se ejecutaron 106 pruebas locales con éxito y se omitió la prueba de enlaces simbólicos exclusiva de Unix. En Linux pasaron las 96 del servidor, incluida esa prueba. La migración se validó dos veces sobre una copia aislada, con controles de integridad y claves foráneas. Respaldo previo y servicio correctos. Los archivos JS y CSS públicos coinciden con la compilación.
+- En el navegador de prueba se guardó y volvió a abrir un borrador v2 conservando la v1 activa. La simulación eligió el producto esperado por frase. Acceso público al CRM y a Flujos comprobado sin credenciales ni envíos.
 
 ### Varios números en un espacio (23 de noviembre de 2026)
 
